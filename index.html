@@ -26,6 +26,10 @@ label{display:block;font-size:14px;margin:8px 0 4px;color:#5d6669}
 .pdf{display:block;text-align:center;padding:12px;margin:6px 0;border-radius:10px;background:#e2efe8;color:#12563a;font-weight:700}
 .card button.alt{margin-top:6px}
 details summary{cursor:pointer;font-weight:700;color:#1d7a4f;padding:10px 0}
+details.cast{padding:0 12px;margin:6px 0}
+details.cast summary{color:#232a2c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+details.cast[open]{padding-bottom:12px}
+.warn{background:#fff;color:#a23;border:1px solid #a23}
 </style>
 </head>
 <body>
@@ -83,7 +87,8 @@ async function openPdf(c,cast,f,button){
 }
 function reports(x){
  const slots=x.type===FRESH?[["f7","تقرير 7 أيام"],["f28","تقرير 28 يوم"]]:[["f7","تقرير الفحص"]];
- return slots.map(([k,t])=>(x[k]?`<button class="alt" data-pdf="${k}" data-id="${esc(x.id)}">📄 ${t}</button>`:`<div class="muted">${t}: لم يُرفع</div>`)
+ const when=k=>x[k]?"صدر بتاريخ "+new Date(Number(x[k].key.split("-")[1])).toLocaleDateString("en-CA"):x.type===FRESH?"موعد صدوره "+plus(x.date,k==="f7"?7:28):"لم يصدر بعد";
+ return slots.map(([k,t])=>`<div class="muted">${t}: ${when(k)}${x[k==="f7"?"r7":"r28"]?" · رقم "+esc(x[k==="f7"?"r7":"r28"]):""}</div>`+(x[k]?`<button class="alt" data-pdf="${k}" data-id="${esc(x.id)}">📄 ${t}</button>`:"")
   +(isAdmin?`<label class="up">${x[k]?"تبديل":"رفع"} ${t} (PDF)<input type="file" accept="application/pdf,.pdf" data-up="${k}" data-id="${esc(x.id)}"></label>`:"")).join("");
 }
 
@@ -101,7 +106,7 @@ async function home(){
  <label>الرقم المرجعي (أحرف إنجليزية وأرقام، مثل C001)</label><input id="ref" autocapitalize="characters">
  <label>اسم الزبون</label><input id="name">
  <label>كلمة سر الزبون (8 خانات على الأقل)</label><input id="pw" autocomplete="off"><br><br><button id="add">حفظ الزبون</button></details>`
- +(cs.length?cs.map(c=>`<button class="alt card row" data-c="${esc(c.id)}"><span>${esc(c.name)}</span><span class="muted">${esc(c.id)}</span></button>`).join(""):`<p class="muted">لا يوجد زبائن بعد.</p>`);
+ +(cs.length?cs.map(c=>`<button class="alt card row" data-c="${esc(c.id)}"><span>${esc(c.name)}</span><span class="muted">${c.blocked?"⛔ موقوف · ":""}${esc(c.id)}</span></button>`).join(""):`<p class="muted">لا يوجد زبائن بعد.</p>`);
  on("back",()=>signOut(auth));
  on("add",async()=>{
   const ref=val("ref").toUpperCase(),name=val("name"),pw=val("pw");
@@ -120,57 +125,81 @@ async function home(){
 async function customer(){
  const c=view.c;
  const info=(await getDoc(doc(db,"customers",c))).data();
+ if(!isAdmin&&info.blocked){
+  el.innerHTML=head(esc(info.name),"خروج")+`<div class="card">⛔ تم إيقاف الدخول إلى صفحتك مؤقتاً. يرجى مراجعة المختبر.</div>`;
+  return on("back",()=>signOut(auth));
+ }
  const casts=(await list("customers",c,"casts")).sort((a,b)=>b.date.localeCompare(a.date));
  const pays=(await list("customers",c,"payments")).sort((a,b)=>b.date.localeCompare(a.date));
  const sites=[...new Set([...casts,...pays].map(x=>x.site))].sort();
  if(view.site!==null&&!sites.includes(view.site))view.site=null;
  if(view.site===null&&sites.length===1)view.site=sites[0];
  const sum=(a,f)=>a.reduce((t,x)=>t+f(x),0);
- const amount=x=>x.count*x.price-x.discount;
+ const amount=x=>(x.lump||x.count*x.price)+(x.extra||0)-(x.discount||0);
  const inSite=x=>view.site===null||x.site===view.site;
  const C=casts.filter(inSite),P=pays.filter(inSite);
+ const shown=C.filter(x=>!view.type||x.type===view.type);
  const due=sum(C,amount),paid=sum(P,x=>x.amount);
  const del=(k,id)=>isAdmin?`<button class="del" data-del="${k}" data-id="${esc(id)}">حذف</button>`:"";
  let h=head(esc(info.name),isAdmin?"رجوع":"خروج")+`<div class="muted">${esc(c)}</div>`;
+ if(isAdmin)h+=`<button class="${info.blocked?"":"warn"}" id="block">${info.blocked?"✅ إعادة تفعيل دخول الزبون":"⛔ إيقاف دخول الزبون"}</button>`;
+ h+=`<label>نوع الفحص</label><select id="ftype"><option value="">جميع الفحوصات</option>${TYPES.map(t=>`<option ${t===view.type?"selected":""}>${t}</option>`).join("")}</select>`;
  if(sites.length>1)h+=`<label>الورشة</label><select id="site"><option value="">كل الورشات</option>${sites.map(s=>`<option ${s===view.site?"selected":""}>${esc(s)}</option>`).join("")}</select>`;
  h+=`<div class="card total"><div class="row"><span>المبلغ</span><b>${money(due)}</b></div><div class="row"><span>الدفعات</span><b>${money(paid)}</b></div><div class="row"><span>المتبقي</span><b style="font-size:20px">${money(due-paid)}</b></div></div>`;
  if(isAdmin){
   const siteField=id=>`<label>العمارة / الورشة</label><input id="${id}" list="sl" value="${esc(view.site||"")}">`;
+  const ed=casts.find(x=>x.id===view.edit),v=k=>esc(ed?ed[k]||"":"");
+  const prepOld=ed?(await getDoc(doc(db,"private",ed.id))).data()?.prepPrice:"";
   h+=`<datalist id="sl">${sites.map(s=>`<option value="${esc(s)}">`).join("")}</datalist>
-  <details class="card"><summary>+ إضافة صبة / فحص</summary>
-  <label>التاريخ</label><input id="d" type="date" value="${today()}">${siteField("s")}
-  <label>مكان الصب / العنصر</label><input id="place">
-  <label>نوع الفحص</label><select id="type">${TYPES.map(t=>`<option ${t===FRESH?"selected":""}>${t}</option>`).join("")}</select>
-  <label>عدد العينات</label><input id="n" inputmode="numeric">
-  <label>سعر العينة للزبون</label><input id="price" inputmode="decimal">
-  <label>الخصم (مبلغ)</label><input id="disc" inputmode="decimal">
-  <label>سعر العينة للمجهز (لا يراه الزبون)</label><input id="prep" inputmode="decimal">
-  <label>رقم تقرير 7 أيام / الوحيد</label><input id="r7">
-  <label>رقم تقرير 28 يوم</label><input id="r28"><br><br><button id="addCast">حفظ الصبة</button></details>
+  <details class="card" id="form" ${ed?"open":""}><summary>${ed?"✏️ تعديل صبة":"+ إضافة صبة / فحص"}</summary>
+  <label>التاريخ</label><input id="d" type="date" value="${ed?esc(ed.date):today()}"><label>اسم المشروع / الورشة</label><input id="s" list="sl" value="${esc(ed?ed.site:view.site||"")}">
+  <label>مكان الصب / العنصر</label><input id="place" value="${v("place")}">
+  <label>نوع الفحص</label><select id="type">${TYPES.map(t=>`<option ${t===(ed?ed.type:view.type||FRESH)?"selected":""}>${t}</option>`).join("")}</select>
+  <label>عدد العينات</label><input id="n" inputmode="numeric" value="${v("count")}">
+  <label>سعر العينة للزبون</label><input id="price" inputmode="decimal" value="${v("price")}">
+  <label>مبلغ مقطوع (إذا عبّيته بحل محل العدد × السعر)</label><input id="lump" inputmode="decimal" value="${v("lump")}">
+  <label>إضافة على السعر: السبب (اختياري)</label><input id="xl" placeholder="مثلاً: مواصلات، تأخير وقت" value="${v("extraLabel")}">
+  <label>إضافة على السعر: المبلغ</label><input id="extra" inputmode="decimal" value="${v("extra")}">
+  <label>الخصم (مبلغ)</label><input id="disc" inputmode="decimal" value="${v("discount")}">
+  <label>سعر العينة للمجهز (لا يراه الزبون)</label><input id="prep" inputmode="decimal" value="${esc(prepOld||"")}">
+  <label>رقم تقرير 7 أيام / الوحيد</label><input id="r7" value="${v("r7")}">
+  <label>رقم تقرير 28 يوم</label><input id="r28" value="${v("r28")}"><br><br><button id="addCast">${ed?"حفظ التعديل":"حفظ الصبة"}</button>${ed?`<br><br><button class="alt" id="cancel">إلغاء التعديل</button>`:""}</details>
   <details class="card"><summary>+ تسجيل دفعة</summary>
   <label>التاريخ</label><input id="pd" type="date" value="${today()}">${siteField("ps")}
   <label>المبلغ</label><input id="pa" inputmode="decimal">
   <label>طريقة الدفع</label><select id="pm"><option>كاش</option><option>شيك</option><option>بدل شغل</option></select>
   <label>رقم الشيك / تفاصيل</label><input id="pn"><br><br><button id="addPay">حفظ الدفعة</button></details>`;
  }
- h+=`<h2>الصبات والفحوصات</h2>`+(C.length?C.map(x=>`<div class="card"><div class="row"><b>${esc(x.site)}</b><b>${money(amount(x))}</b></div>
- <div>${esc(x.date)} · ${esc(x.type)} ${x.place?"· "+esc(x.place):""}</div>
- <div class="muted">${x.count} عينات × ${money(x.price)}${x.discount?" · خصم "+money(x.discount):""}</div>
- <div class="muted">${x.type===FRESH?`تقرير 7 أيام: ${esc(x.r7)||"موعده "+plus(x.date,7)}<br>تقرير 28 يوم: ${esc(x.r28)||"موعده "+plus(x.date,28)}`:`رقم التقرير: ${esc(x.r7)||"لم يصدر"}`}</div>${reports(x)}${del("casts",x.id)}</div>`).join(""):`<p class="muted">لا يوجد.</p>`);
+ h+=`<h2>الصبات والفحوصات</h2>`+(view.type&&shown.length?`<div class="muted">مجموع هذا الفحص: ${money(sum(shown,amount))}</div>`:"")+(shown.length?shown.map(x=>`<details class="card cast" data-id="${esc(x.id)}" ${view.open===x.id?"open":""}><summary>${esc(x.site)} · ${esc(x.date)}${x.place?" · "+esc(x.place):""}</summary>
+ <div>${esc(x.type)}</div>
+ <div class="muted">${x.lump?`${x.count?x.count+" عينات · ":""}مبلغ مقطوع ${money(x.lump)}`:`${x.count} عينات × ${money(x.price)}`}${x.extra?` · ${esc(x.extraLabel)||"إضافة"} ${money(x.extra)}`:""}${x.discount?" · خصم "+money(x.discount):""}</div>
+ <div class="row"><span>المبلغ</span><b>${money(amount(x))}</b></div>${reports(x)}${isAdmin?`<button class="alt" data-edit="${esc(x.id)}">✏️ تعديل</button> `:""}${del("casts",x.id)}</details>`).join(""):`<p class="muted">لا يوجد.</p>`);
  h+=`<h2>الدفعات</h2>`+(P.length?P.map(x=>`<div class="card"><div class="row"><b>${esc(x.method)}</b><b>${money(x.amount)}</b></div><div class="muted">${esc(x.date)} · ${esc(x.site)} ${esc(x.note)}</div>${del("payments",x.id)}</div>`).join(""):`<p class="muted">لا يوجد.</p>`);
  el.innerHTML=h;
  on("back",async()=>isAdmin?home():signOut(auth));
  const s=document.getElementById("site");if(s)s.onchange=()=>{view.site=s.value||null;customer().catch(fail)};
+ document.getElementById("ftype").onchange=e=>{view.type=e.target.value;customer().catch(fail)};
+ el.querySelectorAll("details.cast").forEach(d=>d.ontoggle=()=>{if(d.open)view.open=d.dataset.id});
+ el.querySelectorAll("[data-edit]").forEach(b=>b.onclick=async()=>{view.edit=b.dataset.edit;view.open=view.edit;await customer().catch(fail);document.getElementById("form").scrollIntoView()});
+ on("cancel",async()=>{view.edit=null;await customer()});
+ on("block",async()=>{
+  if(!confirm(info.blocked?"إعادة تفعيل دخول هذا الزبون؟":"إيقاف دخول هذا الزبون على صفحته؟"))return;
+  await setDoc(doc(db,"customers",c),{blocked:!info.blocked},{merge:true});await customer();
+ });
  el.querySelectorAll("[data-up]").forEach(i=>i.onchange=()=>uploadPdf(c,casts.find(x=>x.id===i.dataset.id),i.dataset.up,i.files[0]).catch(fail));
  el.querySelectorAll("[data-pdf]").forEach(b=>b.onclick=()=>openPdf(c,b.dataset.id,casts.find(x=>x.id===b.dataset.id)[b.dataset.pdf],b).catch(e=>{b.disabled=false;fail(e)}));
  on("addCast",async()=>{
-  const n=num(val("n")),price=num(val("price")),discount=num(val("disc")),prep=num(val("prep")),site=val("s");
+  const n=num(val("n")),price=num(val("price")),lump=num(val("lump")),extra=num(val("extra")),discount=num(val("disc")),prep=num(val("prep")),site=val("s");
   if(!site||!val("d"))return say("اكتب التاريخ واسم الورشة");
-  if(!(Number.isInteger(n)&&n>0))return say("عدد العينات غير صحيح");
-  if(!(price>=0&&discount>=0&&prep>=0&&discount<=n*price))return say("تأكد من السعر والخصم");
-  const r=await addDoc(collection(db,"customers",c,"casts"),{date:val("d"),site,place:val("place"),type:val("type"),count:n,price,discount,r7:val("r7"),r28:val("r28")});
-  await setDoc(doc(db,"private",r.id),{customerId:c,prepPrice:prep,count:n});
-  say("تم الحفظ");await customer();
+  if(!(Number.isInteger(n)&&(n>0||(n===0&&lump>0))))return say("عدد العينات غير صحيح");
+  if(!(price>=0&&lump>=0&&extra>=0&&discount>=0&&prep>=0&&discount<=(lump||n*price)+extra))return say("تأكد من الأسعار والخصم");
+  const data={date:val("d"),site,place:val("place"),type:val("type"),count:n,price,lump,extra,extraLabel:val("xl"),discount,r7:val("r7"),r28:val("r28")};
+  let id=view.edit;
+  if(id)await setDoc(doc(db,"customers",c,"casts",id),data,{merge:true});
+  else id=(await addDoc(collection(db,"customers",c,"casts"),data)).id;
+  await setDoc(doc(db,"private",id),{customerId:c,prepPrice:prep,count:n});
+  if(view.edit&&view.site!==null)view.site=site;
+  view.edit=null;view.open=id;say("تم الحفظ");await customer();
  });
  on("addPay",async()=>{
   const a=num(val("pa")),site=val("ps");
