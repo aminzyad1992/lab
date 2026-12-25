@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="المختبر">
+<title>مختبر فحوصات هندسية</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f5f4;color:#232a2c;font-family:-apple-system,"Segoe UI",Tahoma,sans-serif;font-size:16px}
+main{max-width:520px;margin:auto;padding:16px 16px 40px}
+h1{font-size:22px;color:#1d7a4f;margin:8px 0}h2{font-size:18px;margin:18px 0 8px}
+input,select,button{font:inherit;width:100%;min-height:46px;border-radius:10px;border:1px solid #b8c4c2;padding:8px 12px;background:#fff;color:#232a2c}
+button{background:#1d7a4f;color:#fff;border:0;font-weight:700}
+button.alt{background:#fff;color:#1d7a4f;border:1px solid #1d7a4f}
+label{display:block;font-size:14px;margin:8px 0 4px;color:#5d6669}
+.card{background:#fff;border:1px solid #d5dddb;border-radius:12px;padding:12px;margin:8px 0}
+.row{display:flex;gap:8px;align-items:center;justify-content:space-between}
+.muted{color:#5d6669;font-size:13px}
+.total{background:#1d7a4f;color:#fff}
+.del{width:auto;min-height:36px;background:#fff;color:#a23;border:1px solid #a23;font-size:13px}
+.logo{text-align:center;font-size:56px}
+#msg{position:sticky;top:0;background:#fdf0c8;padding:10px 16px;display:none}
+details summary{cursor:pointer;font-weight:700;color:#1d7a4f;padding:10px 0}
+</style>
+</head>
+<body>
+<div id="msg" role="status"></div>
+<main id="app">جاري التحميل...</main>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,signInWithEmailAndPassword,createUserWithEmailAndPassword,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,doc,getDoc,getDocs,setDoc,addDoc,deleteDoc,collection} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const config={apiKey:"AIzaSyB5_SXurDUTVW4WqXXmG4ttsnHzSwCstKs",authDomain:"handasi-lab.firebaseapp.com",projectId:"handasi-lab",storageBucket:"handasi-lab.firebasestorage.app",messagingSenderId:"32720087857",appId:"1:32720087857:web:f80328f857f61234f11e10"};
+const ADMIN="qlHwTeKoTBTdTzn3IHQZeKepBDw2";
+const app=initializeApp(config), auth=getAuth(app), db=getFirestore(app);
+// تطبيق ثانوي: إنشاء حساب زبون بدون خروج المدير
+const auth2=getAuth(initializeApp(config,"creator"));
+const TYPES=["فحص حجر بناء طبيعي","فحص حجر بناء صناعي","فحوصات حديد البناء","فحوصات باطون طري","فحوصات باطون متصلب","فحوصات بيسكورس","فحوصات مطرقة شميدت"];
+const FRESH=TYPES[3];
+const el=document.getElementById("app");
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const money=n=>(Math.round(n*100)/100).toLocaleString("en")+" ₪";
+const num=v=>{const s=String(v).replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace("٫",".").trim();return s===""?0:Number(s)};
+const email=u=>u.trim().toLowerCase()+"@handasi.lab";
+const today=()=>new Date().toLocaleDateString("en-CA");
+const plus=(d,n)=>{const x=new Date(d+"T12:00:00");x.setDate(x.getDate()+n);return x.toLocaleDateString("en-CA")};
+let isAdmin=false, view={}, timer;
+function say(t){const m=document.getElementById("msg");m.textContent=t;m.style.display="block";clearTimeout(timer);timer=setTimeout(()=>m.style.display="none",5000)}
+function fail(e){console.error(e);say("حدث خطأ: "+(e.code||e.message))}
+const val=id=>document.getElementById(id).value.trim();
+function on(id,fn){const b=document.getElementById(id);if(b)b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){fail(e)}b.disabled=false}}
+const list=async(...p)=>(await getDocs(collection(db,...p))).docs.map(d=>({id:d.id,...d.data()}));
+
+function login(){
+ el.innerHTML=`<div class="logo">🏗️</div><h1 style="text-align:center">مختبر فحوصات هندسية</h1>
+ <label for="u">الرقم المرجعي</label><input id="u" autocapitalize="off" autocomplete="username">
+ <label for="p">كلمة السر</label><input id="p" type="password" autocomplete="current-password"><br><br><button id="go">دخول</button>`;
+ on("go",async()=>{try{await signInWithEmailAndPassword(auth,email(val("u")),document.getElementById("p").value)}catch(e){say("الرقم المرجعي أو كلمة السر غير صحيحة")}});
+}
+const head=(title,back)=>`<div class="row"><h1>${title}</h1><button class="alt" id="back" style="width:auto">${back}</button></div>`;
+
+async function home(){
+ const cs=(await list("customers")).sort((a,b)=>a.id.localeCompare(b.id));
+ el.innerHTML=head("الزبائن","خروج")+`<details class="card"><summary>+ إضافة زبون</summary>
+ <label>الرقم المرجعي (أحرف إنجليزية وأرقام، مثل C001)</label><input id="ref" autocapitalize="characters">
+ <label>اسم الزبون</label><input id="name">
+ <label>كلمة سر الزبون (8 خانات على الأقل)</label><input id="pw" autocomplete="off"><br><br><button id="add">حفظ الزبون</button></details>`
+ +(cs.length?cs.map(c=>`<button class="alt card row" data-c="${esc(c.id)}"><span>${esc(c.name)}</span><span class="muted">${esc(c.id)}</span></button>`).join(""):`<p class="muted">لا يوجد زبائن بعد.</p>`);
+ on("back",()=>signOut(auth));
+ on("add",async()=>{
+  const ref=val("ref").toUpperCase(),name=val("name"),pw=val("pw");
+  if(!/^[A-Z0-9]{2,12}$/.test(ref)||ref==="ADMIN")return say("الرقم المرجعي: من 2 إلى 12 حرف إنجليزي أو رقم");
+  if(!name)return say("اكتب اسم الزبون");
+  if(pw.length<8)return say("كلمة السر 8 خانات على الأقل");
+  if((await getDoc(doc(db,"customers",ref))).exists())return say("هذا الرقم مستخدم");
+  const u=await createUserWithEmailAndPassword(auth2,email(ref),pw);
+  await setDoc(doc(db,"users",u.user.uid),{customerId:ref});
+  await setDoc(doc(db,"customers",ref),{name});
+  await signOut(auth2); say("تمت إضافة الزبون"); await home();
+ });
+ el.querySelectorAll("[data-c]").forEach(b=>b.onclick=()=>{view={c:b.dataset.c,site:null};customer().catch(fail)});
+}
+
+async function customer(){
+ const c=view.c;
+ const info=(await getDoc(doc(db,"customers",c))).data();
+ const casts=(await list("customers",c,"casts")).sort((a,b)=>b.date.localeCompare(a.date));
+ const pays=(await list("customers",c,"payments")).sort((a,b)=>b.date.localeCompare(a.date));
+ const sites=[...new Set([...casts,...pays].map(x=>x.site))].sort();
+ if(view.site!==null&&!sites.includes(view.site))view.site=null;
+ if(view.site===null&&sites.length===1)view.site=sites[0];
+ const sum=(a,f)=>a.reduce((t,x)=>t+f(x),0);
+ const amount=x=>x.count*x.price-x.discount;
+ const inSite=x=>view.site===null||x.site===view.site;
+ const C=casts.filter(inSite),P=pays.filter(inSite);
+ const due=sum(C,amount),paid=sum(P,x=>x.amount);
+ const del=(k,id)=>isAdmin?`<button class="del" data-del="${k}" data-id="${esc(id)}">حذف</button>`:"";
+ let h=head(esc(info.name),isAdmin?"رجوع":"خروج")+`<div class="muted">${esc(c)}</div>`;
+ if(sites.length>1)h+=`<label>الورشة</label><select id="site"><option value="">كل الورشات</option>${sites.map(s=>`<option ${s===view.site?"selected":""}>${esc(s)}</option>`).join("")}</select>`;
+ h+=`<div class="card total"><div class="row"><span>المبلغ</span><b>${money(due)}</b></div><div class="row"><span>الدفعات</span><b>${money(paid)}</b></div><div class="row"><span>المتبقي</span><b style="font-size:20px">${money(due-paid)}</b></div></div>`;
+ if(isAdmin){
+  const siteField=id=>`<label>العمارة / الورشة</label><input id="${id}" list="sl" value="${esc(view.site||"")}">`;
+  h+=`<datalist id="sl">${sites.map(s=>`<option value="${esc(s)}">`).join("")}</datalist>
+  <details class="card"><summary>+ إضافة صبة / فحص</summary>
+  <label>التاريخ</label><input id="d" type="date" value="${today()}">${siteField("s")}
+  <label>مكان الصب / العنصر</label><input id="place">
+  <label>نوع الفحص</label><select id="type">${TYPES.map(t=>`<option ${t===FRESH?"selected":""}>${t}</option>`).join("")}</select>
+  <label>عدد العينات</label><input id="n" inputmode="numeric">
+  <label>سعر العينة للزبون</label><input id="price" inputmode="decimal">
+  <label>الخصم (مبلغ)</label><input id="disc" inputmode="decimal">
+  <label>سعر العينة للمجهز (لا يراه الزبون)</label><input id="prep" inputmode="decimal">
+  <label>رقم تقرير 7 أيام / الوحيد</label><input id="r7">
+  <label>رقم تقرير 28 يوم</label><input id="r28"><br><br><button id="addCast">حفظ الصبة</button></details>
+  <details class="card"><summary>+ تسجيل دفعة</summary>
+  <label>التاريخ</label><input id="pd" type="date" value="${today()}">${siteField("ps")}
+  <label>المبلغ</label><input id="pa" inputmode="decimal">
+  <label>طريقة الدفع</label><select id="pm"><option>كاش</option><option>شيك</option><option>بدل شغل</option></select>
+  <label>رقم الشيك / تفاصيل</label><input id="pn"><br><br><button id="addPay">حفظ الدفعة</button></details>`;
+ }
+ h+=`<h2>الصبات والفحوصات</h2>`+(C.length?C.map(x=>`<div class="card"><div class="row"><b>${esc(x.site)}</b><b>${money(amount(x))}</b></div>
+ <div>${esc(x.date)} · ${esc(x.type)} ${x.place?"· "+esc(x.place):""}</div>
+ <div class="muted">${x.count} عينات × ${money(x.price)}${x.discount?" · خصم "+money(x.discount):""}</div>
+ <div class="muted">${x.type===FRESH?`تقرير 7 أيام: ${esc(x.r7)||"موعده "+plus(x.date,7)}<br>تقرير 28 يوم: ${esc(x.r28)||"موعده "+plus(x.date,28)}`:`رقم التقرير: ${esc(x.r7)||"لم يصدر"}`}</div>${del("casts",x.id)}</div>`).join(""):`<p class="muted">لا يوجد.</p>`);
+ h+=`<h2>الدفعات</h2>`+(P.length?P.map(x=>`<div class="card"><div class="row"><b>${esc(x.method)}</b><b>${money(x.amount)}</b></div><div class="muted">${esc(x.date)} · ${esc(x.site)} ${esc(x.note)}</div>${del("payments",x.id)}</div>`).join(""):`<p class="muted">لا يوجد.</p>`);
+ el.innerHTML=h;
+ on("back",async()=>isAdmin?home():signOut(auth));
+ const s=document.getElementById("site");if(s)s.onchange=()=>{view.site=s.value||null;customer().catch(fail)};
+ on("addCast",async()=>{
+  const n=num(val("n")),price=num(val("price")),discount=num(val("disc")),prep=num(val("prep")),site=val("s");
+  if(!site||!val("d"))return say("اكتب التاريخ واسم الورشة");
+  if(!(Number.isInteger(n)&&n>0))return say("عدد العينات غير صحيح");
+  if(!(price>=0&&discount>=0&&prep>=0&&discount<=n*price))return say("تأكد من السعر والخصم");
+  const r=await addDoc(collection(db,"customers",c,"casts"),{date:val("d"),site,place:val("place"),type:val("type"),count:n,price,discount,r7:val("r7"),r28:val("r28")});
+  await setDoc(doc(db,"private",r.id),{customerId:c,prepPrice:prep,count:n});
+  say("تم الحفظ");await customer();
+ });
+ on("addPay",async()=>{
+  const a=num(val("pa")),site=val("ps");
+  if(!site||!val("pd"))return say("اكتب التاريخ واسم الورشة");
+  if(!(a>0))return say("المبلغ غير صحيح");
+  await addDoc(collection(db,"customers",c,"payments"),{date:val("pd"),site,amount:a,method:val("pm"),note:val("pn")});
+  say("تم الحفظ");await customer();
+ });
+ el.querySelectorAll("[data-del]").forEach(b=>b.onclick=async()=>{
+  if(!confirm("حذف هذا السجل نهائياً؟"))return;
+  try{await deleteDoc(doc(db,"customers",c,b.dataset.del,b.dataset.id));
+   if(b.dataset.del==="casts")await deleteDoc(doc(db,"private",b.dataset.id));
+   await customer()}catch(e){fail(e)}
+ });
+}
+
+onAuthStateChanged(auth,async user=>{
+ try{
+  if(!user)return login();
+  isAdmin=user.uid===ADMIN;
+  if(isAdmin)return await home();
+  const u=await getDoc(doc(db,"users",user.uid));
+  if(!u.exists()){say("الحساب غير مفعل");return signOut(auth)}
+  view={c:u.data().customerId,site:null};await customer();
+ }catch(e){fail(e)}
+});
+</script>
+</body>
+</html>
