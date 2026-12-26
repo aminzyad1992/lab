@@ -164,6 +164,9 @@ async function debts(){
  el.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>{view={c:b.dataset.go,site:null};customer().catch(fail)});
 }
 
+// توحيد الكتابة للبحث: الهمزات والتاء المربوطة والألف المقصورة والأرقام العربية
+const norm=t=>String(t??"").toLowerCase().replace(/[أإآ]/g,"ا").replace(/ة/g,"ه").replace(/ى/g,"ي").replace(/[\u064B-\u0652\u0640]/g,"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/\s+/g," ").trim();
+
 async function home(){
  const cs=(await list("customers")).sort((a,b)=>a.id.localeCompare(b.id));
  el.innerHTML=head("الزبائن","خروج")+`<details class="card"><summary>+ إضافة زبون</summary>
@@ -171,8 +174,30 @@ async function home(){
  <label>اسم الزبون</label><input id="name">
  <label>كلمة سر الزبون (8 خانات على الأقل)</label><input id="pw" autocomplete="off"><br><br><button id="add">حفظ الزبون</button></details>
  <button id="debts">💰 ملخص الديون</button><br><br>
- <button class="alt" id="backup">💾 نسخة احتياطية (إكسل)</button><div id="file"></div>`
- +(cs.length?cs.map(c=>`<button class="alt card row" data-c="${esc(c.id)}"><span>${esc(c.name)}</span><span class="muted">${c.blocked?"⛔ موقوف · ":""}${esc(c.id)}</span></button>`).join(""):`<p class="muted">لا يوجد زبائن بعد.</p>`);
+ <button class="alt" id="backup">💾 نسخة احتياطية (إكسل)</button><div id="file"></div>
+ <label>🔍 بحث: اسم الزبون أو العمارة أو الكود</label><input id="q" type="search" autocomplete="off"><div id="found"></div>
+ <div id="all">`+(cs.length?cs.map(c=>`<button class="alt card row" data-c="${esc(c.id)}"><span>${esc(c.name)}</span><span class="muted">${c.blocked?"⛔ موقوف · ":""}${esc(c.id)}</span></button>`).join(""):`<p class="muted">لا يوجد زبائن بعد.</p>`)+`</div>`;
+ let index;
+ const buildings=async()=>(await Promise.all(cs.map(async c=>{
+  const all=[...await list("customers",c.id,"casts"),...await list("customers",c.id,"payments")];
+  return [...new Set(all.map(x=>x.site))].map(site=>({c,site,code:all.find(x=>x.site===site&&x.code)?.code||""}));
+ }))).flat();
+ const q=document.getElementById("q");
+ q.oninput=async()=>{
+  const box=document.getElementById("found"),all=document.getElementById("all");
+  const show=()=>{
+   const words=norm(q.value).split(" ").filter(Boolean);
+   all.style.display=words.length?"none":"";
+   if(!words.length){box.innerHTML="";return}
+   const has=t=>words.every(w=>norm(t).includes(w));
+   const hits=[...cs.filter(c=>has(c.name+" "+c.id)).map(c=>({c,site:null})),...(index||[]).filter(b=>has(b.site+" "+b.code+" "+b.c.name))
+    .filter(b=>!words.every(w=>norm(b.c.name+" "+b.c.id).includes(w)))];
+   box.innerHTML=hits.length?hits.map((h,i)=>`<button class="alt card" data-hit="${i}" style="text-align:right"><div class="row"><span>${h.site===null?esc(h.c.name):"🏢 "+esc(h.site)}</span><span class="muted">${esc(h.site===null?h.c.id:h.code)}</span></div>${h.site===null?"":`<div class="muted">${esc(h.c.name)} · ${esc(h.c.id)}</div>`}</button>`).join(""):`<p class="muted">${index?"لا يوجد نتائج.":"جاري البحث..."}</p>`;
+   box.querySelectorAll("[data-hit]").forEach(b=>b.onclick=()=>{const h=hits[b.dataset.hit];view={c:h.c.id,site:h.site};customer().catch(fail)});
+  };
+  show();
+  if(!index){try{q.loading??=buildings();index=await q.loading;show()}catch(e){q.loading=null;fail(e)}}
+ };
  on("back",()=>signOut(auth));
  on("debts",debts);
  on("backup",async()=>{
