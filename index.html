@@ -132,6 +132,7 @@ async function customer(){
  const casts=(await list("customers",c,"casts")).sort((a,b)=>b.date.localeCompare(a.date));
  const pays=(await list("customers",c,"payments")).sort((a,b)=>b.date.localeCompare(a.date));
  const sites=[...new Set([...casts,...pays].map(x=>x.site))].sort();
+ const codeOf=s=>[...casts,...pays].find(x=>x.site===s&&x.code)?.code;
  if(view.site!==null&&!sites.includes(view.site))view.site=null;
  if(view.site===null&&sites.length===1)view.site=sites[0];
  const sum=(a,f)=>a.reduce((t,x)=>t+f(x),0);
@@ -144,15 +145,15 @@ async function customer(){
  let h=head(esc(info.name),isAdmin?"رجوع":"خروج")+`<div class="muted">${esc(c)}</div>`;
  if(isAdmin)h+=`<button class="${info.blocked?"":"warn"}" id="block">${info.blocked?"✅ إعادة تفعيل دخول الزبون":"⛔ إيقاف دخول الزبون"}</button>`;
  h+=`<label>نوع الفحص</label><select id="ftype"><option value="">جميع الفحوصات</option>${TYPES.map(t=>`<option ${t===view.type?"selected":""}>${t}</option>`).join("")}</select>`;
- if(sites.length>1)h+=`<label>الورشة</label><select id="site"><option value="">كل الورشات</option>${sites.map(s=>`<option ${s===view.site?"selected":""}>${esc(s)}</option>`).join("")}</select>`;
+ if(sites.length>1)h+=`<label>الورشة</label><select id="site"><option value="">كل الورشات</option>${sites.map(s=>`<option value="${esc(s)}" ${s===view.site?"selected":""}>${codeOf(s)?esc(codeOf(s))+" · ":""}${esc(s)}</option>`).join("")}</select>`;
  h+=`<div class="card total"><div class="row"><span>المبلغ</span><b>${money(due)}</b></div><div class="row"><span>الدفعات</span><b>${money(paid)}</b></div><div class="row"><span>المتبقي</span><b style="font-size:20px">${money(due-paid)}</b></div></div>`;
  if(isAdmin){
   const siteField=id=>`<label>العمارة / الورشة</label><input id="${id}" list="sl" value="${esc(view.site||"")}">`;
   const ed=casts.find(x=>x.id===view.edit),v=k=>esc(ed?ed[k]||"":"");
   const prepOld=ed?(await getDoc(doc(db,"private",ed.id))).data()?.prepPrice:"";
-  h+=`<datalist id="sl">${sites.map(s=>`<option value="${esc(s)}">`).join("")}</datalist>
+  h+=`<datalist id="cl">${[...new Set(casts.map(x=>x.code).filter(Boolean))].map(k=>`<option value="${esc(k)}">${esc(casts.find(x=>x.code===k).site)}</option>`).join("")}</datalist><datalist id="sl">${sites.map(s=>`<option value="${esc(s)}">`).join("")}</datalist>
   <details class="card" id="form" ${ed?"open":""}><summary>${ed?"✏️ تعديل صبة":"+ إضافة صبة / فحص"}</summary>
-  <label>التاريخ</label><input id="d" type="date" value="${ed?esc(ed.date):today()}"><label>اسم المشروع / الورشة</label><input id="s" list="sl" value="${esc(ed?ed.site:view.site||"")}">
+  <label>التاريخ</label><input id="d" type="date" value="${ed?esc(ed.date):today()}"><label>كود العمارة (اختياري)</label><input id="code" list="cl" autocapitalize="characters" value="${v("code")}"><label>اسم المشروع / الورشة</label><input id="s" list="sl" value="${esc(ed?ed.site:view.site||"")}">
   <label>مكان الصب / العنصر</label><input id="place" value="${v("place")}">
   <label>نوع الفحص</label><select id="type">${TYPES.map(t=>`<option ${t===(ed?ed.type:view.type||FRESH)?"selected":""}>${t}</option>`).join("")}</select>
   <label>عدد العينات</label><input id="n" inputmode="numeric" value="${v("count")}">
@@ -170,11 +171,11 @@ async function customer(){
   <label>طريقة الدفع</label><select id="pm"><option>كاش</option><option>شيك</option><option>بدل شغل</option></select>
   <label>رقم الشيك / تفاصيل</label><input id="pn"><br><br><button id="addPay">حفظ الدفعة</button></details>`;
  }
- h+=`<h2>الصبات والفحوصات</h2>`+(view.type&&shown.length?`<div class="muted">مجموع هذا الفحص: ${money(sum(shown,amount))}</div>`:"")+(shown.length?shown.map(x=>`<details class="card cast" data-id="${esc(x.id)}" ${view.open===x.id?"open":""}><summary>${esc(x.site)} · ${esc(x.date)}${x.place?" · "+esc(x.place):""}</summary>
+ h+=`<h2>الصبات والفحوصات</h2>`+(view.type&&shown.length?`<div class="muted">مجموع هذا الفحص: ${money(sum(shown,amount))}</div>`:"")+(shown.length?shown.map(x=>`<details class="card cast" data-id="${esc(x.id)}" ${view.open===x.id?"open":""}><summary>${x.code?esc(x.code)+" · ":""}${esc(x.site)} · ${esc(x.date)}${x.place?" · "+esc(x.place):""}</summary>
  <div>${esc(x.type)}</div>
  <div class="muted">${x.lump?`${x.count?x.count+" عينات · ":""}مبلغ مقطوع ${money(x.lump)}`:`${x.count} عينات × ${money(x.price)}`}${x.extra?` · ${esc(x.extraLabel)||"إضافة"} ${money(x.extra)}`:""}${x.discount?" · خصم "+money(x.discount):""}</div>
  <div class="row"><span>المبلغ</span><b>${money(amount(x))}</b></div>${reports(x)}${isAdmin?`<button class="alt" data-edit="${esc(x.id)}">✏️ تعديل</button> `:""}${del("casts",x.id)}</details>`).join(""):`<p class="muted">لا يوجد.</p>`);
- h+=`<h2>الدفعات</h2>`+(P.length?P.map(x=>`<div class="card"><div class="row"><b>${esc(x.method)}</b><b>${money(x.amount)}</b></div><div class="muted">${esc(x.date)} · ${esc(x.site)} ${esc(x.note)}</div>${del("payments",x.id)}</div>`).join(""):`<p class="muted">لا يوجد.</p>`);
+ h+=`<h2>الدفعات</h2>`+(P.length?P.map(x=>`<div class="card"><div class="row"><b>${esc(x.method)}</b><b>${money(x.amount)}</b></div><div class="muted">${esc(x.date)} · ${x.code?esc(x.code)+" · ":""}${esc(x.site)} ${esc(x.note)}</div>${del("payments",x.id)}</div>`).join(""):`<p class="muted">لا يوجد.</p>`);
  el.innerHTML=h;
  on("back",async()=>isAdmin?home():signOut(auth));
  const s=document.getElementById("site");if(s)s.onchange=()=>{view.site=s.value||null;customer().catch(fail)};
@@ -188,12 +189,13 @@ async function customer(){
  });
  el.querySelectorAll("[data-up]").forEach(i=>i.onchange=()=>uploadPdf(c,casts.find(x=>x.id===i.dataset.id),i.dataset.up,i.files[0]).catch(fail));
  el.querySelectorAll("[data-pdf]").forEach(b=>b.onclick=()=>openPdf(c,b.dataset.id,casts.find(x=>x.id===b.dataset.id)[b.dataset.pdf],b).catch(e=>{b.disabled=false;fail(e)}));
+ const ci=document.getElementById("code");if(ci)ci.oninput=()=>{const m=casts.find(x=>x.code&&x.code===ci.value.trim().toUpperCase());if(m)document.getElementById("s").value=m.site};
  on("addCast",async()=>{
   const n=num(val("n")),price=num(val("price")),lump=num(val("lump")),extra=num(val("extra")),discount=num(val("disc")),prep=num(val("prep")),site=val("s");
   if(!site||!val("d"))return say("اكتب التاريخ واسم الورشة");
   if(!(Number.isInteger(n)&&(n>0||(n===0&&lump>0))))return say("عدد العينات غير صحيح");
   if(!(price>=0&&lump>=0&&extra>=0&&discount>=0&&prep>=0&&discount<=(lump||n*price)+extra))return say("تأكد من الأسعار والخصم");
-  const data={date:val("d"),site,place:val("place"),type:val("type"),count:n,price,lump,extra,extraLabel:val("xl"),discount,r7:val("r7"),r28:val("r28")};
+  const data={date:val("d"),code:val("code").toUpperCase(),site,place:val("place"),type:val("type"),count:n,price,lump,extra,extraLabel:val("xl"),discount,r7:val("r7"),r28:val("r28")};
   let id=view.edit;
   if(id)await setDoc(doc(db,"customers",c,"casts",id),data,{merge:true});
   else id=(await addDoc(collection(db,"customers",c,"casts"),data)).id;
