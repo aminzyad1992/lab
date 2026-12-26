@@ -129,7 +129,7 @@ function xlsx(sheets){
  ]);
 }
 async function backup(){
- const Z=[["الرقم المرجعي","اسم الزبون","الحالة","المبلغ","الدفعات","المتبقي"]];
+ const Z=[["الرقم المرجعي","اسم الزبون","الحالة","المبلغ","الدفعات","المتبقي","الجوال"]];
  const S=[["رقم الزبون","اسم الزبون","اسم العمارة","كود العمارة","تاريخ الصب","مكان الصب","نوع الفحص","عدد العينات","سعر العينة","مبلغ مقطوع","سبب الإضافة","مبلغ الإضافة","الخصم","المبلغ","سعر المجهز","تقرير 7 / الوحيد","تقرير 28","ملف PDF 7 / الوحيد","ملف PDF 28"]];
  const M=[["رقم الزبون","اسم الزبون","اسم العمارة","كود العمارة","التاريخ","المبلغ","طريقة الدفع","ملاحظات"]];
  const round=n=>Math.round(n*100)/100;
@@ -143,7 +143,7 @@ async function backup(){
    S.push([c.id,c.name,k.site,k.code,k.date,k.place,k.type,k.count,k.price,k.lump||0,k.extraLabel,k.extra||0,k.discount||0,amount,prep??"",k.r7,k.r28,k.f7?"موجود":"",k.f28?"موجود":""]);
   }
   for(const p of pays){paid+=p.amount;M.push([c.id,c.name,p.site,p.code,p.date,p.amount,p.method,p.note])}
-  Z.push([c.id,c.name,c.blocked?"موقوف":"فعال",round(due),round(paid),round(due-paid)]);
+  Z.push([c.id,c.name,c.blocked?"موقوف":"فعال",round(due),round(paid),round(due-paid),c.phone||""]);
  }
  return xlsx([["الزبائن",Z],["الصبات",S],["الدفعات",M]]);
 }
@@ -166,6 +166,10 @@ async function debts(){
 
 // توحيد الكتابة للبحث: الهمزات والتاء المربوطة والألف المقصورة والأرقام العربية
 const norm=t=>String(t??"").toLowerCase().replace(/[أإآ]/g,"ا").replace(/ة/g,"ه").replace(/ى/g,"ي").replace(/[\u064B-\u0652\u0640]/g,"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/\s+/g," ").trim();
+
+// رابط واتساب: رقم يبدأ بـ 0 يأخذ مقدمة 970
+const waNumber=p=>{let n=norm(p).replace(/[^0-9]/g,"");if(n.startsWith("00"))n=n.slice(2);else if(n.startsWith("0"))n="970"+n.slice(1);return n};
+const waLink=(c,info)=>"https://wa.me/"+waNumber(info.phone)+"?text="+encodeURIComponent(`مرحباً ${info.name}،\nتقرير الفحص صار جاهز في مختبر فحوصات هندسية.\nادخل على صفحتك بالرقم المرجعي ${c} وكلمة السر:\n${location.origin+location.pathname}`);
 
 async function home(){
  const cs=(await list("customers")).sort((a,b)=>a.id.localeCompare(b.id));
@@ -242,6 +246,8 @@ async function customer(){
  const del=(k,id)=>isAdmin?`<button class="del" data-del="${k}" data-id="${esc(id)}">حذف</button>`:"";
  let h=head(esc(info.name),isAdmin?"رجوع":"خروج")+`<div class="muted">${esc(c)}</div>`;
  if(isAdmin)h+=`<button class="${info.blocked?"":"warn"}" id="block">${info.blocked?"✅ إعادة تفعيل دخول الزبون":"⛔ إيقاف دخول الزبون"}</button>`;
+ if(isAdmin)h+=(info.phone?`<a class="pdf" href="${esc(waLink(c,info))}" target="_blank" rel="noopener">📱 رسالة واتساب: التقرير جاهز</a>`:"")
+  +`<details class="card"><summary>${info.phone?"تعديل رقم الواتساب":"+ إضافة رقم واتساب الزبون"}</summary><label>رقم الجوال (مثل 0599123456 أو 972599123456)</label><input id="phone" type="tel" value="${esc(info.phone||"")}"><br><br><button id="savePhone">حفظ الرقم</button></details>`;
  h+=`<label>نوع الفحص</label><select id="ftype"><option value="">جميع الفحوصات</option>${TYPES.map(t=>`<option ${t===view.type?"selected":""}>${t}</option>`).join("")}</select>`;
  if(sites.length>1)h+=`<label>الورشة</label><select id="site"><option value="">كل الورشات</option>${sites.map(s=>`<option value="${esc(s)}" ${s===view.site?"selected":""}>${codeOf(s)?esc(codeOf(s))+" · ":""}${esc(s)}</option>`).join("")}</select>`;
  h+=`<div class="card total"><div class="row"><span>المبلغ</span><b>${money(due)}</b></div><div class="row"><span>الدفعات</span><b>${money(paid)}</b></div><div class="row"><span>المتبقي</span><b style="font-size:20px">${money(due-paid)}</b></div></div>`;
@@ -281,6 +287,11 @@ async function customer(){
  el.querySelectorAll("details.cast").forEach(d=>d.ontoggle=()=>{if(d.open)view.open=d.dataset.id});
  el.querySelectorAll("[data-edit]").forEach(b=>b.onclick=async()=>{view.edit=b.dataset.edit;view.open=view.edit;await customer().catch(fail);document.getElementById("form").scrollIntoView()});
  on("cancel",async()=>{view.edit=null;await customer()});
+ on("savePhone",async()=>{
+  const phone=val("phone");
+  if(phone&&!/^[0-9]{9,15}$/.test(waNumber(phone)))return say("رقم الجوال غير صحيح");
+  await setDoc(doc(db,"customers",c),{phone},{merge:true});say("تم الحفظ");await customer();
+ });
  on("block",async()=>{
   if(!confirm(info.blocked?"إعادة تفعيل دخول هذا الزبون؟":"إيقاف دخول هذا الزبون على صفحته؟"))return;
   await setDoc(doc(db,"customers",c),{blocked:!info.blocked},{merge:true});await customer();
