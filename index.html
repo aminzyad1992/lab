@@ -148,15 +148,33 @@ async function backup(){
  return xlsx([["الزبائن",Z],["الصبات",S],["الدفعات",M]]);
 }
 
+// ملخص الديون: من عليه مبالغ، من الأكبر للأصغر
+async function debts(){
+ el.innerHTML="جاري التحميل...";
+ const round=n=>Math.round(n*100)/100;
+ const all=await Promise.all((await list("customers")).map(async c=>{
+  const due=(await list("customers",c.id,"casts")).reduce((t,x)=>t+(x.lump||x.count*x.price)+(x.extra||0)-(x.discount||0),0);
+  const paid=(await list("customers",c.id,"payments")).reduce((t,x)=>t+x.amount,0);
+  return {...c,due:round(due),paid:round(paid),left:round(due-paid)};
+ }));
+ const D=all.filter(c=>c.left>0).sort((a,b)=>b.left-a.left);
+ el.innerHTML=head("ملخص الديون","رجوع")+`<div class="card total"><div class="row"><span>مجموع الديون</span><b style="font-size:20px">${money(D.reduce((t,c)=>t+c.left,0))}</b></div><div class="row"><span>عدد الزبائن</span><b>${D.length}</b></div></div>`
+ +(D.length?D.map(c=>`<button class="alt card" data-go="${esc(c.id)}" style="text-align:right"><div class="row"><span>${esc(c.name)}${c.blocked?" ⛔":""}</span><b>${money(c.left)}</b></div><div class="muted">${esc(c.id)} · المبلغ ${money(c.due)} · دفع ${money(c.paid)}</div></button>`).join(""):`<p class="muted">لا يوجد ديون.</p>`);
+ on("back",home);
+ el.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>{view={c:b.dataset.go,site:null};customer().catch(fail)});
+}
+
 async function home(){
  const cs=(await list("customers")).sort((a,b)=>a.id.localeCompare(b.id));
  el.innerHTML=head("الزبائن","خروج")+`<details class="card"><summary>+ إضافة زبون</summary>
  <label>الرقم المرجعي (أحرف إنجليزية وأرقام، مثل C001)</label><input id="ref" autocapitalize="characters">
  <label>اسم الزبون</label><input id="name">
  <label>كلمة سر الزبون (8 خانات على الأقل)</label><input id="pw" autocomplete="off"><br><br><button id="add">حفظ الزبون</button></details>
+ <button id="debts">💰 ملخص الديون</button><br><br>
  <button class="alt" id="backup">💾 نسخة احتياطية (إكسل)</button><div id="file"></div>`
  +(cs.length?cs.map(c=>`<button class="alt card row" data-c="${esc(c.id)}"><span>${esc(c.name)}</span><span class="muted">${c.blocked?"⛔ موقوف · ":""}${esc(c.id)}</span></button>`).join(""):`<p class="muted">لا يوجد زبائن بعد.</p>`);
  on("back",()=>signOut(auth));
+ on("debts",debts);
  on("backup",async()=>{
   say("جاري تجهيز النسخة...");
   const url=URL.createObjectURL(await backup());
@@ -255,7 +273,7 @@ async function customer(){
   if(id)await setDoc(doc(db,"customers",c,"casts",id),data,{merge:true});
   else id=(await addDoc(collection(db,"customers",c,"casts"),data)).id;
   await setDoc(doc(db,"private",id),{customerId:c,prepPrice:prep,count:n});
-  if(view.edit&&view.site!==null)view.site=site;
+  if(view.site!==null)view.site=site;
   view.edit=null;view.open=id;say("تم الحفظ");await customer();
  });
  on("addPay",async()=>{
