@@ -22,7 +22,7 @@ label{display:block;font-size:14px;margin:8px 0 4px;color:#5d6669}
 .muted{color:#5d6669;font-size:13px}
 .total{background:#1d7a4f;color:#fff}
 .del{width:auto;min-height:36px;background:#fff;color:#a23;border:1px solid #a23;font-size:13px}
-.logo{text-align:center;font-size:56px}
+.logo{text-align:center;margin-top:12px}.logo img{border-radius:28px}
 #msg{position:sticky;top:0;background:#fdf0c8;padding:10px 16px;display:none}
 .up{border:1px dashed #1d7a4f;border-radius:10px;padding:8px;margin:6px 0;color:#1d7a4f}
 .pdf{display:block;text-align:center;padding:12px;margin:6px 0;border-radius:10px;background:#e2efe8;color:#12563a;font-weight:700}
@@ -95,7 +95,7 @@ function reports(x){
 }
 
 function login(){
- el.innerHTML=`<div class="logo">🏗️</div><h1 style="text-align:center">مختبر فحوصات هندسية</h1>
+ el.innerHTML=`<div class="logo"><img src="apple-touch-icon.png" alt="شعار المختبر" width="160" height="160"></div><h1 style="text-align:center">مختبر فحوصات هندسية</h1>
  <label for="u">الرقم المرجعي</label><input id="u" autocapitalize="off" autocomplete="username">
  <label for="p">كلمة السر</label><input id="p" type="password" autocomplete="current-password"><br><br><button id="go">دخول</button>`;
  on("go",async()=>{try{await signInWithEmailAndPassword(auth,email(val("u")),document.getElementById("p").value)}catch(e){say("الرقم المرجعي أو كلمة السر غير صحيحة")}});
