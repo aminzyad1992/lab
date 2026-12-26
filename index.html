@@ -100,14 +100,69 @@ function login(){
 }
 const head=(title,back)=>`<div class="row"><h1>${title}</h1><button class="alt" id="back" style="width:auto">${back}</button></div>`;
 
+// النسخة الاحتياطية: ملف إكسل بدون مكتبات خارجية
+const CRC=Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=n&1?0xEDB88320^(n>>>1):n>>>1;return n>>>0});
+const crc=b=>{let c=~0;for(const x of b)c=CRC[(c^x)&255]^(c>>>8);return ~c>>>0};
+function zip(files){
+ const enc=new TextEncoder(),out=[],dir=[];let off=0;
+ const head=(n,l)=>{const b=new Uint8Array(n),v=new DataView(b.buffer);l.forEach(([p,s,x])=>s===2?v.setUint16(p,x,true):v.setUint32(p,x,true));return b};
+ for(const [name,text] of files){
+  const n=enc.encode(name),d=enc.encode(text),c=crc(d);
+  out.push(head(30,[[0,4,0x04034b50],[4,2,20],[12,2,33],[14,4,c],[18,4,d.length],[22,4,d.length],[26,2,n.length]]),n,d);
+  dir.push(head(46,[[0,4,0x02014b50],[4,2,20],[6,2,20],[14,2,33],[16,4,c],[20,4,d.length],[24,4,d.length],[28,2,n.length],[42,4,off]]),n);
+  off+=30+n.length+d.length;
+ }
+ const size=dir.reduce((t,x)=>t+x.length,0),count=files.length;
+ return new Blob([...out,...dir,head(22,[[0,4,0x06054b50],[8,2,count],[10,2,count],[12,4,size],[16,4,off]])],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+}
+function xlsx(sheets){
+ const x=v=>esc(String(v??"").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,""));
+ const col=i=>(i>25?String.fromCharCode(64+Math.floor(i/26)):"")+String.fromCharCode(65+i%26);
+ const top='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',ns="http://schemas.openxmlformats.org/",R=ns+"officeDocument/2006/relationships";
+ const cell=(v,r,c)=>typeof v==="number"&&Number.isFinite(v)?`<c r="${col(c)}${r}"><v>${v}</v></c>`:`<c r="${col(c)}${r}" t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`;
+ return zip([
+  ["[Content_Types].xml",`${top}<Types xmlns="${ns}package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${sheets.map((_,i)=>`<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}</Types>`],
+  ["_rels/.rels",`${top}<Relationships xmlns="${ns}package/2006/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+  ["xl/workbook.xml",`${top}<workbook xmlns="${ns}spreadsheetml/2006/main" xmlns:r="${R}"><sheets>${sheets.map((s,i)=>`<sheet name="${x(s[0])}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join("")}</sheets></workbook>`],
+  ["xl/_rels/workbook.xml.rels",`${top}<Relationships xmlns="${ns}package/2006/relationships">${sheets.map((_,i)=>`<Relationship Id="rId${i+1}" Type="${R}/worksheet" Target="worksheets/sheet${i+1}.xml"/>`).join("")}</Relationships>`],
+  ...sheets.map(([,rows],i)=>[`xl/worksheets/sheet${i+1}.xml`,`${top}<worksheet xmlns="${ns}spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0" rightToLeft="1"><pane ySplit="1" topLeftCell="A2" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15" defaultColWidth="16"/><sheetData>${rows.map((r,j)=>`<row r="${j+1}">${r.map((v,c)=>cell(v,j+1,c)).join("")}</row>`).join("")}</sheetData></worksheet>`])
+ ]);
+}
+async function backup(){
+ const Z=[["الرقم المرجعي","اسم الزبون","الحالة","المبلغ","الدفعات","المتبقي"]];
+ const S=[["رقم الزبون","اسم الزبون","اسم العمارة","كود العمارة","تاريخ الصب","مكان الصب","نوع الفحص","عدد العينات","سعر العينة","مبلغ مقطوع","سبب الإضافة","مبلغ الإضافة","الخصم","المبلغ","سعر المجهز","تقرير 7 / الوحيد","تقرير 28","ملف PDF 7 / الوحيد","ملف PDF 28"]];
+ const M=[["رقم الزبون","اسم الزبون","اسم العمارة","كود العمارة","التاريخ","المبلغ","طريقة الدفع","ملاحظات"]];
+ const round=n=>Math.round(n*100)/100;
+ for(const c of (await list("customers")).sort((a,b)=>a.id.localeCompare(b.id))){
+  const casts=(await list("customers",c.id,"casts")).sort((a,b)=>a.date.localeCompare(b.date));
+  const pays=(await list("customers",c.id,"payments")).sort((a,b)=>a.date.localeCompare(b.date));
+  let due=0,paid=0;
+  for(const k of casts){
+   const amount=round((k.lump||k.count*k.price)+(k.extra||0)-(k.discount||0));due+=amount;
+   const prep=(await getDoc(doc(db,"private",k.id))).data()?.prepPrice;
+   S.push([c.id,c.name,k.site,k.code,k.date,k.place,k.type,k.count,k.price,k.lump||0,k.extraLabel,k.extra||0,k.discount||0,amount,prep??"",k.r7,k.r28,k.f7?"موجود":"",k.f28?"موجود":""]);
+  }
+  for(const p of pays){paid+=p.amount;M.push([c.id,c.name,p.site,p.code,p.date,p.amount,p.method,p.note])}
+  Z.push([c.id,c.name,c.blocked?"موقوف":"فعال",round(due),round(paid),round(due-paid)]);
+ }
+ return xlsx([["الزبائن",Z],["الصبات",S],["الدفعات",M]]);
+}
+
 async function home(){
  const cs=(await list("customers")).sort((a,b)=>a.id.localeCompare(b.id));
  el.innerHTML=head("الزبائن","خروج")+`<details class="card"><summary>+ إضافة زبون</summary>
  <label>الرقم المرجعي (أحرف إنجليزية وأرقام، مثل C001)</label><input id="ref" autocapitalize="characters">
  <label>اسم الزبون</label><input id="name">
- <label>كلمة سر الزبون (8 خانات على الأقل)</label><input id="pw" autocomplete="off"><br><br><button id="add">حفظ الزبون</button></details>`
+ <label>كلمة سر الزبون (8 خانات على الأقل)</label><input id="pw" autocomplete="off"><br><br><button id="add">حفظ الزبون</button></details>
+ <button class="alt" id="backup">💾 نسخة احتياطية (إكسل)</button><div id="file"></div>`
  +(cs.length?cs.map(c=>`<button class="alt card row" data-c="${esc(c.id)}"><span>${esc(c.name)}</span><span class="muted">${c.blocked?"⛔ موقوف · ":""}${esc(c.id)}</span></button>`).join(""):`<p class="muted">لا يوجد زبائن بعد.</p>`);
  on("back",()=>signOut(auth));
+ on("backup",async()=>{
+  say("جاري تجهيز النسخة...");
+  const url=URL.createObjectURL(await backup());
+  document.getElementById("file").innerHTML=`<a class="pdf" href="${url}" download="نسخة المختبر ${today()}.xlsx">⬇️ اضغط هنا لتنزيل الملف</a>`;
+  say("النسخة جاهزة");
+ });
  on("add",async()=>{
   const ref=val("ref").toUpperCase(),name=val("name"),pw=val("pw");
   if(!/^[A-Z0-9]{2,12}$/.test(ref)||ref==="ADMIN")return say("الرقم المرجعي: من 2 إلى 12 حرف إنجليزي أو رقم");
