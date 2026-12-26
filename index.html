@@ -171,6 +171,71 @@ const norm=t=>String(t??"").toLowerCase().replace(/[أإآ]/g,"ا").replace(/ة/
 const waNumber=p=>{let n=norm(p).replace(/[^0-9]/g,"");if(n.startsWith("00"))n=n.slice(2);else if(n.startsWith("0"))n="970"+n.slice(1);return n};
 const waLink=(c,info)=>"https://wa.me/"+waNumber(info.phone)+"?text="+encodeURIComponent(`مرحباً ${info.name}،\nتقرير الفحص صار جاهز في مختبر فحوصات هندسية.\nادخل على صفحتك بالرقم المرجعي ${c} وكلمة السر:\n${location.origin+location.pathname}`);
 
+// كشف الحساب PDF: كل صفحة ترسم كصورة (ليظهر العربي صحيحاً) ثم تجمع في ملف PDF
+function logo(g,x,y,size){
+ g.save();g.translate(x,y);g.scale(size/600,size/600);g.translate(-212,-136);
+ const fill=(c,d)=>{g.fillStyle=c;g.fill(new Path2D(d))};
+ fill("#5d6669","M470 640V330h150v310zM640 640V430h130v210zM245 235h62v60h-62z");
+ fill("#fff","M500 370h34v34h-34zM556 370h34v34h-34zM500 440h34v34h-34zM556 440h34v34h-34zM500 510h34v34h-34zM556 510h34v34h-34zM665 465h30v30h-30zM720 465h30v30h-30zM665 530h30v30h-30zM720 530h30v30h-30z");
+ g.strokeStyle="#1d7a4f";g.lineWidth=28;g.lineCap="round";g.lineJoin="round";g.stroke(new Path2D("M330 640V150M330 150L245 235H790L330 150M700 235v80"));
+ fill("#1d7a4f","M670 312h60v44h-60zM226 655h572a14 14 0 0 1 0 28H226a14 14 0 0 1 0-28z");
+ g.restore();
+}
+function statementPages(c,name,site,casts,pays,amount){
+ const W=1240,H=1754,R=W-70,pages=[];let g,y;
+ const text=(t,x,yy,max,o={})=>{
+  g.font=`${o.bold?"bold ":""}${o.size||22}px -apple-system,"Segoe UI",Tahoma,sans-serif`;g.fillStyle=o.color||"#232a2c";g.textAlign=o.align||"right";g.direction="rtl";
+  let v=String(t??"");if(g.measureText(v).width>max){while(v&&g.measureText(v+"…").width>max)v=v.slice(0,-1);v+="…"}
+  g.fillText(v,x,yy);
+ };
+ const page=()=>{const cv=document.createElement("canvas");cv.width=W;cv.height=H;g=cv.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,W,H);pages.push(cv);y=80};
+ const room=(h,again)=>{if(y+h>H-90){page();again&&again()}};
+ const table=(title,cols,rows)=>{
+  const header=()=>{g.fillStyle="#1d7a4f";g.fillRect(70,y,W-140,46);let x=R;for(const [label,w] of cols){text(label,x-10,y+31,w-16,{bold:true,color:"#fff",size:21});x-=w}y+=46};
+  room(150);text(title,R,y+30,600,{bold:true,size:30,color:"#1d7a4f"});y+=50;header();
+  if(!rows.length){text("لا يوجد",R-10,y+32,300,{color:"#5d6669"});y+=48}
+  rows.forEach((r,i)=>{room(46,header);if(i%2){g.fillStyle="#f1f5f3";g.fillRect(70,y,W-140,46)}let x=R;r.forEach((v,j)=>{const w=cols[j][1];text(v,x-10,y+31,w-16,{size:20});x-=w});y+=46});
+  y+=30;
+ };
+ page();
+ logo(g,70,60,190);
+ text("جوال: 0594284550",70,y+200,380,{size:23,bold:true,align:"left"});
+ text("واتساب: 00970594284550",70,y+236,380,{size:23,bold:true,align:"left"});
+ text("مختبر فحوصات هندسية",R,y+35,700,{bold:true,size:42,color:"#1d7a4f"});
+ text("كشف حساب",R,y+90,700,{bold:true,size:32,color:"#5d6669"});
+ text(`الزبون: ${name} (${c})`,R,y+145,800,{size:26,bold:true});
+ text(`العمارة: ${site===null?"كل العمارات":site}`,R,y+185,800,{size:24});
+ text(`تاريخ الكشف: ${today()}`,R,y+223,800,{size:24});
+ y+=260;
+ const asc=a=>[...a].sort((p,q)=>p.date.localeCompare(q.date));
+ table("الصبات والفحوصات",[["التاريخ",135],["العمارة",150],["مكان الصب",275],["نوع الفحص",225],["العدد",65],["إضافة / خصم",140],["المبلغ",110]],
+  asc(casts).map(x=>[x.date,x.site,x.place||"",x.type,x.count||"",[x.extra?`${x.extraLabel||"إضافة"} ${x.extra}`:"",x.discount?"خصم "+x.discount:""].filter(Boolean).join(" · "),money(amount(x))]));
+ table("الدفعات",[["التاريخ",160],["العمارة",260],["طريقة الدفع",170],["ملاحظات",340],["المبلغ",170]],
+  asc(pays).map(x=>[x.date,x.site,x.method,x.note||"",money(x.amount)]));
+ const due=casts.reduce((t,x)=>t+amount(x),0),paid=pays.reduce((t,x)=>t+x.amount,0);
+ room(190);g.strokeStyle="#1d7a4f";g.lineWidth=3;g.strokeRect(70,y,W-140,170);
+ [["مجموع المبلغ",due],["مجموع الدفعات",paid],["المتبقي",due-paid]].forEach(([k,v],i)=>{const o={bold:i===2,size:i===2?32:25};text(k,R-25,y+48+i*48,500,o);text(money(v),95,y+48+i*48,500,{...o,align:"left"})});
+ pages.forEach((cv,i)=>{g=cv.getContext("2d");text(`صفحة ${i+1} من ${pages.length}`,W/2,H-40,300,{size:18,color:"#5d6669",align:"center"})});
+ return pages;
+}
+function pdfFromPages(pages){
+ const enc=new TextEncoder(),out=[],offsets=[];let len=0;
+ const put=d=>{const b=typeof d==="string"?enc.encode(d):d;out.push(b);len+=b.length};
+ const obj=(n,...body)=>{offsets[n]=len;put(`${n} 0 obj\n`);body.forEach(put);put("\nendobj\n")};
+ put("%PDF-1.4\n");
+ obj(1,"<</Type/Catalog/Pages 2 0 R>>");
+ obj(2,`<</Type/Pages/Count ${pages.length}/Kids[${pages.map((_,i)=>`${3+i*3} 0 R`).join(" ")}]>>`);
+ pages.forEach((cv,i)=>{
+  const p=3+i*3,img=Uint8Array.from(atob(cv.toDataURL("image/jpeg",0.9).split(",")[1]),ch=>ch.charCodeAt(0)),draw="q 595 0 0 842 0 0 cm /I Do Q";
+  obj(p,`<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</XObject<</I ${p+2} 0 R>>>>/Contents ${p+1} 0 R>>`);
+  obj(p+1,`<</Length ${draw.length}>>\nstream\n${draw}\nendstream`);
+  obj(p+2,`<</Type/XObject/Subtype/Image/Width ${cv.width}/Height ${cv.height}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${img.length}>>\nstream\n`,img,"\nendstream");
+ });
+ const start=len,n=offsets.length;
+ put(`xref\n0 ${n}\n0000000000 65535 f \n${offsets.slice(1).map(o=>String(o).padStart(10,"0")+" 00000 n \n").join("")}trailer\n<</Size ${n}/Root 1 0 R>>\nstartxref\n${start}\n%%EOF`);
+ return new Blob(out,{type:"application/pdf"});
+}
+
 async function home(){
  const cs=(await list("customers")).sort((a,b)=>a.id.localeCompare(b.id));
  el.innerHTML=head("الزبائن","خروج")+`<details class="card"><summary>+ إضافة زبون</summary>
@@ -275,6 +340,7 @@ async function customer(){
   <label>طريقة الدفع</label><select id="pm"><option>كاش</option><option>شيك</option><option>بدل شغل</option></select>
   <label>رقم الشيك / تفاصيل</label><input id="pn"><br><br><button id="addPay">حفظ الدفعة</button></details>`;
  }
+ h+=`<button class="alt" id="statement">🧾 كشف حساب PDF</button><div id="stfile"></div>`;
  h+=`<h2>الصبات والفحوصات</h2>`+(view.type&&shown.length?`<div class="muted">مجموع هذا الفحص: ${money(sum(shown,amount))}</div>`:"")+(shown.length?shown.map(x=>`<details class="card cast" data-id="${esc(x.id)}" ${view.open===x.id?"open":""}><summary>${x.code?esc(x.code)+" · ":""}${esc(x.site)} · ${esc(x.date)}${x.place?" · "+esc(x.place):""}</summary>
  <div>${esc(x.type)}</div>
  <div class="muted">${x.lump?`${x.count?x.count+" عينات · ":""}مبلغ مقطوع ${money(x.lump)}`:`${x.count} عينات × ${money(x.price)}`}${x.extra?` · ${esc(x.extraLabel)||"إضافة"} ${money(x.extra)}`:""}${x.discount?" · خصم "+money(x.discount):""}</div>
@@ -282,6 +348,10 @@ async function customer(){
  h+=`<h2>الدفعات</h2>`+(P.length?P.map(x=>`<div class="card"><div class="row"><b>${esc(x.method)}</b><b>${money(x.amount)}</b></div><div class="muted">${esc(x.date)} · ${x.code?esc(x.code)+" · ":""}${esc(x.site)} ${esc(x.note)}</div>${del("payments",x.id)}</div>`).join(""):`<p class="muted">لا يوجد.</p>`);
  el.innerHTML=h;
  on("back",async()=>isAdmin?home():signOut(auth));
+ on("statement",async()=>{
+  const url=URL.createObjectURL(pdfFromPages(statementPages(c,info.name,view.site,C,P,amount)));
+  document.getElementById("stfile").innerHTML=`<a class="pdf" href="${url}" download="كشف حساب ${esc(c)} ${today()}.pdf">⬇️ اضغط هنا لفتح الكشف</a>`;
+ });
  const s=document.getElementById("site");if(s)s.onchange=()=>{view.site=s.value||null;customer().catch(fail)};
  document.getElementById("ftype").onchange=e=>{view.type=e.target.value;customer().catch(fail)};
  el.querySelectorAll("details.cast").forEach(d=>d.ontoggle=()=>{if(d.open)view.open=d.dataset.id});
