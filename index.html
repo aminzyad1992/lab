@@ -332,6 +332,104 @@ async function expenses(){
  });
 }
 
+// طلب إدخال مكعبات الباطون: للمدير فقط
+const formRef=id=>doc(db,"private","_forms","items",id);
+const FORM=[["no","رقم التقرير (بعد C-)"],["phone","رقم الهاتف"],["address","العنوان"],["ctype","نوع الباطون (مثل B400)"],["source","مصدر الباطون"],["qty","كمية الباطون (م³)"],["size","حجم المكعب (سم)"],["cubes","عدد المكعبات"],["deliv","أرقام الإرساليات لكل عينة (اختياري، بينها فاصلة)"],["prep","حضّر العينات"],["brought","أحضر العينات"],["bdate","تاريخ إحضار العينات","date"],["notes","ملاحظات على ظروف مراقبة الإنتاج"],["by7","تم كسر 7 أيام بواسطة"],["by28","تم كسر 28 يوم بواسطة"]];
+async function intake(c,x,info){
+ el.innerHTML="جاري التحميل...";
+ const saved=(await getDoc(formRef(x.id))).data();
+ const d=saved||{phone:info.phone||"",size:"10×10×10",cubes:x.count?String(x.count*2):"",match:""};
+ el.innerHTML=head("طلب إدخال مكعبات","رجوع")
+ +`<div class="card"><b>${esc(info.name)}</b><div class="muted">المشروع: ${esc(x.site)} · تاريخ الصب: ${esc(x.date)}</div><div class="muted">الجزء المصبوب: ${esc(x.place||"—")}</div><div class="muted">كسر 7 أيام: ${plus(x.date,7)} · كسر 28 يوم: ${plus(x.date,28)}</div></div>`
+ +FORM.map(([k,l,t])=>`<label>${l}</label><input id="f_${k}" type="${t||"text"}" value="${esc(d[k]||"")}">`).join("")
+ +`<label>مطابقة عدد العينات للمواصفات</label><select id="f_match">${["","مطابق","غير مطابق"].map(o=>`<option value="${o}"${o===(d.match||"")?" selected":""}>${o||"—"}</option>`).join("")}</select>
+ <br><br><button id="saveForm">💾 حفظ الطلب</button><br><br><button class="alt" id="printForm">📄 طلب الإدخال PDF</button><div id="ffile"></div>`;
+ const read=()=>{const o={};for(const [k] of FORM)o[k]=val("f_"+k);o.match=val("f_match");return o};
+ const save=async()=>{const o=read(),n=num(o.cubes);if(!(Number.isInteger(n)&&n>0&&n<=60)){say("اكتب عدد المكعبات (من 1 إلى 60)");return null}await setDoc(formRef(x.id),o);return o};
+ on("back",async()=>{view.open=x.id;await customer()});
+ on("saveForm",async()=>{if(await save())say("تم حفظ الطلب")});
+ on("printForm",async()=>{
+  const o=await save();if(!o)return;
+  const url=URL.createObjectURL(pdfFromPages(intakePages(info.name,x,o)));
+  document.getElementById("ffile").innerHTML=`<a class="pdf" href="${url}" download="طلب إدخال ${esc(c)} ${esc(x.date)}.pdf">⬇️ اضغط هنا لفتح الطلب</a>`;
+ });
+}
+function intakePages(name,x,o){
+ const W=1240,H=1754,L=60,R=W-60,PER=12,total=num(o.cubes),pages=[];
+ const dmy=d=>d?d.split("-").reverse().join("/"):"";
+ const deliv=String(o.deliv||"").split(/[,،]/).map(t=>t.trim());
+ for(let start=0;start<total;start+=PER){
+  const cv=document.createElement("canvas");cv.width=W;cv.height=H;const g=cv.getContext("2d");
+  g.fillStyle="#fff";g.fillRect(0,0,W,H);g.strokeStyle="#000";g.fillStyle="#000";
+  const text=(t,px,py,max,q={})=>{
+   g.font=`${q.bold?"bold ":""}${q.size||24}px -apple-system,"Segoe UI",Tahoma,sans-serif`;g.fillStyle="#000";g.textAlign=q.align||"right";g.direction=q.ltr?"ltr":"rtl";
+   let v=String(t??"");let size=q.size||24;while(g.measureText(v).width>max&&size>13){size--;g.font=`${q.bold?"bold ":""}${size}px -apple-system,"Segoe UI",Tahoma,sans-serif`}
+   g.fillText(v,px,py,max);
+  };
+  const line=(a,b,c2,d2,w=1.5)=>{g.lineWidth=w;g.beginPath();g.moveTo(a,b);g.lineTo(c2,d2);g.stroke()};
+  // الترويسة
+  text("شركة المركز الوطني",R,85,380,{bold:true,size:36});
+  text("لفحوصات التربة ومواد البناء",R,128,380,{bold:true,size:27});
+  text("الهندسية",R-110,166,200,{bold:true,size:27});
+  text("National Center Co.",L+190,95,380,{bold:true,size:32,align:"center",ltr:true});
+  text("Material Testing & Geotechnical Studies",L+190,132,380,{size:21,align:"center",ltr:true});
+  text("Engineering",L+190,164,380,{size:21,align:"center",ltr:true});
+  line(500,80,740,80,5);text("NCTM",620,142,240,{bold:true,size:62,align:"center",ltr:true});line(500,160,740,160,3);
+  text("NATIONAL CENTER FOR TESTING & MATERIALS CO.",620,184,250,{size:11,align:"center",ltr:true});
+  line(L,210,R,210,3);
+  text("نموذج إدخال مكعبات الباطون",W/2,260,600,{bold:true,size:32,align:"center"});
+  text(`رقم التقرير: C-${o.no||"............"}`,W/2,308,600,{size:28,align:"center"});
+  text("PS 55: 1 -2024,2,3-2015 & 4.1 – 2023",W/2,348,600,{size:22,align:"center",ltr:true});
+  // الحقول: عمودان
+  const field=(label,value,right,py,width)=>{
+   text(label+":",right,py,230,{bold:true});const lw=g.measureText(label+":").width+12;
+   g.setLineDash([2,5]);line(right-width,py+8,right-lw,py+8);g.setLineDash([]);
+   text(value,(right-lw+right-width)/2,py,width-lw-10,{size:27,align:"center"});
+  };
+  [[["اسم الزبون",name],["رقم الهاتف",o.phone]],
+   [["المشروع",x.site],["العنوان",o.address]],
+   [["تاريخ الصب",dmy(x.date)],["نوع الباطون",o.ctype]],
+   [["تاريخ كسر ٧ أيام",dmy(plus(x.date,7))],["تاريخ كسر ٢٨ يوم",dmy(plus(x.date,28))]],
+   [["حجم المكعب",o.size],["عدد المكعبات",o.cubes]],
+   [["مصدر الباطون",o.source],["كمية الباطون",o.qty?o.qty+" م³":""]],
+   [["حضّر العينات",o.prep],["الجزء المصبوب",x.place]],
+   [["أحضر العينات",o.brought],["بتاريخ",dmy(o.bdate)]]
+  ].forEach(([a,b],i)=>{const py=400+i*46;field(a[0],a[1],R,py,540);field(b[0],b[1],R-570,py,550)});
+  // الجدول
+  const cols=[["رقم","العينة",80],["رقم","الإرسالية",105],["رقم","المكعب",95],["أبعاد المكعب","(سم)",150],["العمر","(يوم)",110],["الوزن","(غم)",100],["حمل الانهيار","(كيلو نيوتن)",150],["التهدل","(سم)",100],["درجة","الحرارة (°)",110],["وقت أخذ","العينة (دقيقة)",120]];
+  const top=755,hh=85,rh=42,rows=Math.min(PER,total-start),bottom=top+hh+rows*rh;
+  g.lineWidth=2;g.strokeRect(L,top,R-L,bottom-top);
+  let cx=R;cols.forEach(([a,b,w],i)=>{text(a,cx-w/2,top+34,w-8,{bold:true,size:20,align:"center"});text(b,cx-w/2,top+66,w-8,{bold:true,size:18,align:"center"});cx-=w;if(i<cols.length-1)line(cx,top,cx,bottom)});
+  line(L,top+hh,R,top+hh,2);
+  for(let r=0;r<rows;r++){
+   const i=start+r,sample=Math.floor(i/2)+1,y=top+hh+r*rh;
+   // خانة رقم العينة تضم المكعبين
+   line(L,y+rh,i%2?R:R-80,y+rh);
+   const put=(value,right,w)=>text(value,right-w/2,y+29,w-8,{align:"center"});
+   if(i%2===0)put(sample,R,80);
+   put(deliv[sample-1]||sample,R-80,105);put(i+1,R-185,95);put(i%2?28:7,R-430,110);
+  }
+  let y=bottom+48;
+  const dots=(label,value,right,width)=>field(label,value,right,y,width);
+  text("ملاحظات على ظروف مراقبة الانتاج:",R,y,420,{bold:true});g.setLineDash([2,5]);line(L,y+8,R-390,y+8);g.setLineDash([]);text(o.notes,(L+R-390)/2,y,R-L-400,{align:"center"});y+=46;
+  dots("تم كسر ٧ أيام بواسطة",o.by7,R,540);dots("تم كسر ٢٨ يوم بواسطة",o.by28,R-570,550);y+=50;
+  text("مطابقة عدد العينات للمواصفات:",R,y,360,{bold:true});
+  const box=(px,label,checked)=>{g.lineWidth=2;g.strokeRect(px,y-24,28,28);if(checked){line(px+4,y-12,px+12,y-2,3);line(px+12,y-2,px+26,y-22,3)}text(label,px-10,y,160)};
+  box(R-380,"مطابق",o.match==="مطابق");box(R-530,"غير مطابق",o.match==="غير مطابق");y+=54;
+  dots("توقيع المدقق","",R,540);dots("توقيع مستلم العينات","",R-570,550);
+  // التذييل
+  line(L,1575,R,1575,3);
+  text("نابلس - حوارة - شارع كلية ابن سينا - .Nablus - Howwarah - Ibn Sina College Str",W/2,1612,1100,{align:"center",size:22});
+  text("خلوي \u2066059 9295295\u2069   احمد ابوحجله \u20660598 979990\u2069",W/2,1646,1100,{align:"center",size:22});
+  text("رام الله - شارع الارسال - .Ramallah - Alersal Str",W/2,1680,1100,{align:"center",size:22});
+  text("nctmcompany@gmail.com",W/2,1714,1100,{align:"center",size:22,ltr:true});
+  text(`(${pages.length+1} of ${Math.ceil(total/PER)})`,L+40,1714,120,{size:18,align:"center",ltr:true});
+  text("F-047/C   Rev (0/1)",R,1714,200,{size:18,ltr:true});
+  pages.push(cv);
+ }
+ return pages;
+}
+
 async function home(){
  const cs=(await list("customers")).sort((a,b)=>a.id.localeCompare(b.id));
  el.innerHTML=head("الزبائن","خروج")+`<details class="card"><summary>+ إضافة زبون</summary>
@@ -444,7 +542,7 @@ async function customer(){
  h+=`<h2>الصبات والفحوصات</h2>`+(view.type&&shown.length?`<div class="muted">مجموع هذا الفحص: ${money(sum(shown,amount))}</div>`:"")+(shown.length?shown.map(x=>`<details class="card cast" data-id="${esc(x.id)}" ${view.open===x.id?"open":""}><summary>${x.code?esc(x.code)+" · ":""}${esc(x.site)} · ${esc(x.date)}${x.place?" · "+esc(x.place):""}</summary>
  <div>${esc(x.type)}</div>
  <div class="muted">${x.lump?`${x.count?x.count+" عينات · ":""}مبلغ مقطوع ${money(x.lump)}`:`${x.count} عينات × ${money(x.price)}`}${x.extra?` · ${esc(x.extraLabel)||"إضافة"} ${money(x.extra)}`:""}${x.discount?" · خصم "+money(x.discount):""}</div>
- <div class="row"><span>المبلغ</span><b>${money(amount(x))}</b></div>${reports(x)}${isAdmin?`<button class="alt" data-edit="${esc(x.id)}">✏️ تعديل</button> `:""}${del("casts",x.id)}</details>`).join(""):`<p class="muted">لا يوجد.</p>`);
+ <div class="row"><span>المبلغ</span><b>${money(amount(x))}</b></div>${reports(x)}${isAdmin&&x.type===FRESH?`<button class="alt" data-form="${esc(x.id)}">📋 طلب الإدخال</button> `:""}${isAdmin?`<button class="alt" data-edit="${esc(x.id)}">✏️ تعديل</button> `:""}${del("casts",x.id)}</details>`).join(""):`<p class="muted">لا يوجد.</p>`);
  h+=`<h2>الدفعات</h2>`+(P.length?P.map(x=>`<div class="card"><div class="row"><b>${esc(x.method)}</b><b>${money(x.amount)}</b></div><div class="muted">${esc(x.date)} · ${x.code?esc(x.code)+" · ":""}${esc(x.site)} ${esc(x.note)}</div><button class="alt" data-receipt="${esc(x.id)}">🧾 سند قبض PDF</button><div></div>${del("payments",x.id)}</div>`).join(""):`<p class="muted">لا يوجد.</p>`);
  el.innerHTML=h;
  on("back",async()=>isAdmin?home():signOut(auth));
@@ -459,6 +557,7 @@ async function customer(){
  const s=document.getElementById("site");if(s)s.onchange=()=>{view.site=s.value||null;customer().catch(fail)};
  document.getElementById("ftype").onchange=e=>{view.type=e.target.value;customer().catch(fail)};
  el.querySelectorAll("details.cast").forEach(d=>d.ontoggle=()=>{if(d.open)view.open=d.dataset.id});
+ el.querySelectorAll("[data-form]").forEach(b=>b.onclick=()=>intake(c,casts.find(x=>x.id===b.dataset.form),info).then(()=>scrollTo(0,0)).catch(fail));
  el.querySelectorAll("[data-edit]").forEach(b=>b.onclick=async()=>{view.edit=b.dataset.edit;view.open=view.edit;await customer().catch(fail);document.getElementById("form").scrollIntoView()});
  on("cancel",async()=>{view.edit=null;await customer()});
  on("savePhone",async()=>{
@@ -505,7 +604,7 @@ async function customer(){
   if(!confirm("حذف هذا السجل نهائياً؟"))return;
   try{if(b.dataset.del==="casts"){const x=casts.find(x=>x.id===b.dataset.id);await removePdf(c,x.id,x.f7);await removePdf(c,x.id,x.f28)}
    await deleteDoc(doc(db,"customers",c,b.dataset.del,b.dataset.id));
-   if(b.dataset.del==="casts")await deleteDoc(doc(db,"private",b.dataset.id));
+   if(b.dataset.del==="casts"){await deleteDoc(doc(db,"private",b.dataset.id));await deleteDoc(formRef(b.dataset.id))}
    await changed(c,b.dataset.del,b.dataset.id);
    await customer()}catch(e){fail(e)}
  });
