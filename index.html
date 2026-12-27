@@ -97,8 +97,10 @@ function reports(x){
 function login(){
  el.innerHTML=`<div class="logo"><img src="apple-touch-icon.png" alt="شعار المختبر" width="160" height="160"></div><h1 style="text-align:center">مختبر فحوصات هندسية</h1>
  <label for="u">الرقم المرجعي</label><input id="u" autocapitalize="off" autocomplete="username">
- <label for="p">كلمة السر</label><input id="p" type="password" autocomplete="current-password"><br><br><button id="go">دخول</button>`;
- on("go",async()=>{try{await signInWithEmailAndPassword(auth,email(val("u")),document.getElementById("p").value)}catch(e){say("الرقم المرجعي أو كلمة السر غير صحيحة")}});
+ <label for="p">كلمة السر</label><input id="p" type="password" autocomplete="current-password"><br><br><button id="go">دخول</button><br><br>${contact("مرحباً، نسيت كلمة السر. رقمي المرجعي: ","نسيت كلمة السر؟ تواصل مع المختبر")}`;
+ on("go",async()=>{try{const ref=val("u").toUpperCase();let v=1;
+  if(ref&&ref!=="ADMIN")try{v=(await getDoc(doc(db,"logins",ref))).data()?.v||1}catch(e){}
+  await signInWithEmailAndPassword(auth,loginEmail(val("u"),v),document.getElementById("p").value)}catch(e){say("الرقم المرجعي أو كلمة السر غير صحيحة")}});
 }
 const head=(title,back)=>`<div class="row"><h1>${title}</h1><button class="alt" id="back" style="width:auto">${back}</button></div>`;
 
@@ -238,6 +240,53 @@ function pdfFromPages(pages){
  return new Blob(out,{type:"application/pdf"});
 }
 
+// التواصل مع المختبر
+const labLink=t=>"https://wa.me/970594284550?text="+encodeURIComponent(t);
+const contact=(t,label)=>`<a class="pdf" href="${esc(labLink(t))}" target="_blank" rel="noopener">💬 ${label||"تواصل مع المختبر"}</a>`;
+// بعد تغيير كلمة السر من المدير يصبح للزبون حساب جديد برقم إصدار
+const loginEmail=(ref,v)=>email(v>1?ref+".v"+v:ref);
+async function resetPassword(c,password){
+ const at=doc(db,"logins",c);
+ let v=(await getDoc(at)).data()?.v||1;
+ await setDoc(at,{v}); // يفشل هنا إذا لم تنشر قواعد الحماية الجديدة
+ let u;
+ while(!u){
+  v++;
+  try{u=await createUserWithEmailAndPassword(auth2,loginEmail(c,v),password)}
+  catch(e){if(e.code!=="auth/email-already-in-use"||v>50)throw e}
+ }
+ await setDoc(doc(db,"users",u.user.uid),{customerId:c});
+ await setDoc(at,{v});
+ for(const old of await list("users"))if(old.customerId===c&&old.id!==u.user.uid)await deleteDoc(doc(db,"users",old.id));
+ await signOut(auth2);
+}
+// سند قبض لدفعة واحدة
+function receiptPage(c,name,p,left){
+ const W=1240,H=1754,R=W-90,cv=document.createElement("canvas");cv.width=W;cv.height=H;
+ const g=cv.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,W,H);
+ const text=(t,x,y,max,o={})=>{
+  g.font=`${o.bold?"bold ":""}${o.size||28}px -apple-system,"Segoe UI",Tahoma,sans-serif`;g.fillStyle=o.color||"#232a2c";g.textAlign=o.align||"right";g.direction="rtl";
+  let v=String(t??"");if(g.measureText(v).width>max){while(v&&g.measureText(v+"…").width>max)v=v.slice(0,-1);v+="…"}
+  g.fillText(v,x,y);
+ };
+ logo(g,90,70,190);
+ text("جوال: 0594284550",90,280,380,{size:23,bold:true,align:"left"});
+ text("واتساب: 00970594284550",90,316,380,{size:23,bold:true,align:"left"});
+ text("مختبر فحوصات هندسية",R,120,700,{bold:true,size:44,color:"#1d7a4f"});
+ text("سند قبض",R,180,700,{bold:true,size:38,color:"#5d6669"});
+ text("رقم السند: "+p.id.slice(-6).toUpperCase(),R,240,700);
+ text("تاريخ الدفعة: "+p.date,R,284,700);
+ const rows=[["وصلنا من",`${name} (${c})`],["مبلغ وقدره",money(p.amount)],["طريقة الدفع",p.method],["عن العمارة",p.site],["ملاحظات",p.note||"—"]];
+ let y=380;
+ rows.forEach(([k,v],i)=>{if(i%2===0){g.fillStyle="#f1f5f3";g.fillRect(90,y,W-180,80)}text(k,R-20,y+52,260,{bold:true,color:"#1d7a4f"});text(v,R-300,y+52,740,i===1?{bold:true,size:36}:{});y+=80});
+ g.strokeStyle="#1d7a4f";g.lineWidth=3;g.strokeRect(90,y+30,W-180,90);
+ text(`المتبقي على كامل الحساب بتاريخ ${today()}`,R-25,y+87,700,{bold:true});
+ text(money(left),115,y+87,300,{bold:true,size:34,align:"left"});
+ text("توقيع المستلم: ____________",R,y+240,500);
+ text("الختم: ____________",90,y+240,400,{align:"left"});
+ return cv;
+}
+
 async function home(){
  const cs=(await list("customers")).sort((a,b)=>a.id.localeCompare(b.id));
  el.innerHTML=head("الزبائن","خروج")+`<details class="card"><summary>+ إضافة زبون</summary>
@@ -295,7 +344,7 @@ async function customer(){
  const c=view.c;
  const info=(await getDoc(doc(db,"customers",c))).data();
  if(!isAdmin&&info.blocked){
-  el.innerHTML=head(esc(info.name),"خروج")+`<div class="card">⛔ تم إيقاف الدخول إلى صفحتك مؤقتاً. يرجى مراجعة المختبر.</div>`;
+  el.innerHTML=head(esc(info.name),"خروج")+`<div class="card">⛔ تم إيقاف الدخول إلى صفحتك مؤقتاً. يرجى مراجعة المختبر.</div>`+contact(`مرحباً، أنا ${info.name} (${c}).`);
   return on("back",()=>signOut(auth));
  }
  const casts=(await list("customers",c,"casts")).sort((a,b)=>b.date.localeCompare(a.date));
@@ -315,6 +364,8 @@ async function customer(){
  if(isAdmin)h+=`<button class="${info.blocked?"":"warn"}" id="block">${info.blocked?"✅ إعادة تفعيل دخول الزبون":"⛔ إيقاف دخول الزبون"}</button>`;
  if(isAdmin)h+=(info.phone?`<a class="pdf" href="${esc(waLink(c,info))}" target="_blank" rel="noopener">📱 رسالة واتساب: التقرير جاهز</a>`:"")
   +`<details class="card"><summary>${info.phone?"تعديل رقم الواتساب":"+ إضافة رقم واتساب الزبون"}</summary><label>رقم الجوال (مثل 0599123456 أو 972599123456)</label><input id="phone" type="tel" value="${esc(info.phone||"")}"><br><br><button id="savePhone">حفظ الرقم</button></details>`;
+ if(!isAdmin)h+=contact(`مرحباً، أنا ${info.name} (${c}).`);
+ if(isAdmin)h+=`<details class="card"><summary>🔑 كلمة سر جديدة للزبون</summary><label>كلمة السر الجديدة (8 خانات على الأقل)</label><input id="newpw" autocomplete="off"><br><br><button id="reset">تغيير كلمة السر</button></details>`;
  h+=`<label>نوع الفحص</label><select id="ftype"><option value="">جميع الفحوصات</option>${TYPES.map(t=>`<option ${t===view.type?"selected":""}>${t}</option>`).join("")}</select>`;
  if(sites.length>1)h+=`<label>الورشة</label><select id="site"><option value="">كل الورشات</option>${sites.map(s=>`<option value="${esc(s)}" ${s===view.site?"selected":""}>${codeOf(s)?esc(codeOf(s))+" · ":""}${esc(s)}</option>`).join("")}</select>`;
  h+=`<div class="card total"><div class="row"><span>المبلغ</span><b>${money(due)}</b></div><div class="row"><span>الدفعات</span><b>${money(paid)}</b></div><div class="row"><span>المتبقي</span><b style="font-size:20px">${money(due-paid)}</b></div></div>`;
@@ -347,9 +398,13 @@ async function customer(){
  <div>${esc(x.type)}</div>
  <div class="muted">${x.lump?`${x.count?x.count+" عينات · ":""}مبلغ مقطوع ${money(x.lump)}`:`${x.count} عينات × ${money(x.price)}`}${x.extra?` · ${esc(x.extraLabel)||"إضافة"} ${money(x.extra)}`:""}${x.discount?" · خصم "+money(x.discount):""}</div>
  <div class="row"><span>المبلغ</span><b>${money(amount(x))}</b></div>${reports(x)}${isAdmin?`<button class="alt" data-edit="${esc(x.id)}">✏️ تعديل</button> `:""}${del("casts",x.id)}</details>`).join(""):`<p class="muted">لا يوجد.</p>`);
- h+=`<h2>الدفعات</h2>`+(P.length?P.map(x=>`<div class="card"><div class="row"><b>${esc(x.method)}</b><b>${money(x.amount)}</b></div><div class="muted">${esc(x.date)} · ${x.code?esc(x.code)+" · ":""}${esc(x.site)} ${esc(x.note)}</div>${del("payments",x.id)}</div>`).join(""):`<p class="muted">لا يوجد.</p>`);
+ h+=`<h2>الدفعات</h2>`+(P.length?P.map(x=>`<div class="card"><div class="row"><b>${esc(x.method)}</b><b>${money(x.amount)}</b></div><div class="muted">${esc(x.date)} · ${x.code?esc(x.code)+" · ":""}${esc(x.site)} ${esc(x.note)}</div><button class="alt" data-receipt="${esc(x.id)}">🧾 سند قبض PDF</button><div></div>${del("payments",x.id)}</div>`).join(""):`<p class="muted">لا يوجد.</p>`);
  el.innerHTML=h;
  on("back",async()=>isAdmin?home():signOut(auth));
+ el.querySelectorAll("[data-receipt]").forEach(b=>b.onclick=()=>{try{
+  const p=pays.find(x=>x.id===b.dataset.receipt),url=URL.createObjectURL(pdfFromPages([receiptPage(c,info.name,p,sum(casts,amount)-sum(pays,x=>x.amount))]));
+  b.nextElementSibling.innerHTML=`<a class="pdf" href="${url}" download="سند قبض ${esc(c)} ${esc(p.date)}.pdf">⬇️ اضغط هنا لفتح السند</a>`;
+ }catch(e){fail(e)}});
  on("statement",async()=>{
   const url=URL.createObjectURL(pdfFromPages(statementPages(c,info.name,view.site,C,P,amount)));
   document.getElementById("stfile").innerHTML=`<a class="pdf" href="${url}" download="كشف حساب ${esc(c)} ${today()}.pdf">⬇️ اضغط هنا لفتح الكشف</a>`;
@@ -363,6 +418,12 @@ async function customer(){
   const phone=val("phone");
   if(phone&&!/^[0-9]{9,15}$/.test(waNumber(phone)))return say("رقم الجوال غير صحيح");
   await setDoc(doc(db,"customers",c),{phone},{merge:true});say("تم الحفظ");await customer();
+ });
+ on("reset",async()=>{
+  const pw=val("newpw");
+  if(pw.length<8)return say("كلمة السر 8 خانات على الأقل");
+  if(!confirm("تغيير كلمة سر هذا الزبون؟ الكلمة القديمة ستتوقف."))return;
+  await resetPassword(c,pw);await customer();say("تم تغيير كلمة السر");
  });
  on("block",async()=>{
   if(!confirm(info.blocked?"إعادة تفعيل دخول هذا الزبون؟":"إيقاف دخول هذا الزبون على صفحته؟"))return;
