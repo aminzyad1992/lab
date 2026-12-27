@@ -65,6 +65,8 @@ const list=async(...p)=>(await getDocs(collection(db,...p))).docs.map(d=>({id:d.
 
 // ملفات PDF تُحفظ داخل قاعدة البيانات على أجزاء
 const PART=900000, MAX=5*1024*1024;
+// تسجيل التغيير ليلتقطه جدول الإكسل في المزامنة القادمة
+const changed=async(c,coll,id)=>{try{await setDoc(doc(db,"private","_sync","changes",id),{c,coll})}catch(e){console.warn(e)}};
 const partPath=(c,cast,f,i)=>["customers",c,"casts",cast,"files",f.key+"_"+i];
 async function removePdf(c,cast,f){if(f)for(let i=0;i<f.parts;i++)await deleteDoc(doc(db,...partPath(c,cast,f,i)))}
 async function uploadPdf(c,x,slot,file){
@@ -77,6 +79,7 @@ async function uploadPdf(c,x,slot,file){
  for(let i=0;i<f.parts;i++)await setDoc(doc(db,...partPath(c,x.id,f,i)),{data:Bytes.fromUint8Array(data.slice(i*PART,(i+1)*PART))});
  await setDoc(doc(db,"customers",c,"casts",x.id),{[slot]:f},{merge:true});
  await removePdf(c,x.id,x[slot]);
+ await changed(c,"casts",x.id);
  say("تم رفع التقرير");await customer();
 }
 async function openPdf(c,cast,f,button){
@@ -442,6 +445,7 @@ async function customer(){
   if(id)await setDoc(doc(db,"customers",c,"casts",id),data,{merge:true});
   else id=(await addDoc(collection(db,"customers",c,"casts"),data)).id;
   await setDoc(doc(db,"private",id),{customerId:c,prepPrice:prep,count:n});
+  await changed(c,"casts",id);
   if(view.site!==null)view.site=site;
   view.edit=null;view.open=id;say("تم الحفظ");await customer();
  });
@@ -449,7 +453,8 @@ async function customer(){
   const a=num(val("pa")),site=val("ps");
   if(!site||!val("pd"))return say("اكتب التاريخ واسم الورشة");
   if(!(a>0))return say("المبلغ غير صحيح");
-  await addDoc(collection(db,"customers",c,"payments"),{date:val("pd"),site,amount:a,method:val("pm"),note:val("pn")});
+  const paid=await addDoc(collection(db,"customers",c,"payments"),{date:val("pd"),site,amount:a,method:val("pm"),note:val("pn")});
+  await changed(c,"payments",paid.id);
   say("تم الحفظ");await customer();
  });
  el.querySelectorAll("[data-del]").forEach(b=>b.onclick=async()=>{
@@ -457,6 +462,7 @@ async function customer(){
   try{if(b.dataset.del==="casts"){const x=casts.find(x=>x.id===b.dataset.id);await removePdf(c,x.id,x.f7);await removePdf(c,x.id,x.f28)}
    await deleteDoc(doc(db,"customers",c,b.dataset.del,b.dataset.id));
    if(b.dataset.del==="casts")await deleteDoc(doc(db,"private",b.dataset.id));
+   await changed(c,b.dataset.del,b.dataset.id);
    await customer()}catch(e){fail(e)}
  });
 }
