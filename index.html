@@ -334,10 +334,18 @@ async function expenses(){
 
 // طلب إدخال مكعبات الباطون: للمدير فقط
 const formRef=id=>doc(db,"private","_forms","items",id);
-const FORM=[["no","رقم التقرير (بعد C-)"],["phone","رقم الهاتف"],["address","العنوان"],["ctype","نوع الباطون (مثل B400)"],["source","مصدر الباطون"],["qty","كمية الباطون (م³)"],["size","حجم المكعب (سم)"],["cubes","عدد المكعبات"],["deliv","أرقام الإرساليات لكل عينة (اختياري، بينها فاصلة)"],["prep","حضّر العينات"],["brought","أحضر العينات"],["bdate","تاريخ إحضار العينات","date"],["notes","ملاحظات على ظروف مراقبة الإنتاج"],["by7","تم كسر 7 أيام بواسطة"],["by28","تم كسر 28 يوم بواسطة"]];
-const formInputs=d=>FORM.map(([k,l,t])=>`<label>${l}</label><input id="f_${k}" type="${t||"text"}" value="${esc(d[k]||"")}">`).join("")
+const FORM=[["no","رقم التقرير (بعد C-)"],["phone","رقم الهاتف"],["address","العنوان"],["ctype","نوع الباطون (مثل B400)"],["source","مصدر الباطون"],["qty","كمية الباطون (م³)"],["size","حجم المكعب (سم)"],["cubes","عدد المكعبات"],["deliv","أرقام الإرساليات"],["prep","حضّر العينات"],["brought","أحضر العينات"],["bdate","تاريخ إحضار العينات","date"],["notes","ملاحظات على ظروف مراقبة الإنتاج"],["by7","تم كسر 7 أيام بواسطة"],["by28","تم كسر 28 يوم بواسطة"]];
+const formInputs=d=>FORM.map(([k,l,t])=>k==="deliv"?`<div id="delivBox" data-saved="${esc(d.deliv||"")}"></div>`:`<label>${l}</label><input id="f_${k}" type="${t||"text"}" value="${esc(d[k]||"")}">`).join("")
  +`<label>مطابقة عدد العينات للمواصفات</label><select id="f_match">${["","مطابق","غير مطابق"].map(o=>`<option value="${o}"${o===(d.match||"")?" selected":""}>${o||"—"}</option>`).join("")}</select>`;
-const readForm=()=>{const o={};for(const [k] of FORM)o[k]=val("f_"+k);o.match=val("f_match");return o};
+// خانة رقم إرسالية لكل عينة (العينة = مكعبين)
+function delivRender(){
+ const box=document.getElementById("delivBox"),n=Math.min(30,Math.ceil(num(val("f_cubes"))/2)||0);
+ const kept=box.kept??=box.dataset.saved.split(/[,،]/);
+ box.querySelectorAll(".dv").forEach((i,j)=>kept[j]=i.value);
+ box.innerHTML=Array.from({length:n},(_,j)=>`<label>رقم إرسالية العينة ${j+1} (مكعب ${2*j+1} و ${2*j+2})</label><input class="dv" inputmode="numeric" value="${esc((kept[j]||"").trim())}">`).join("");
+}
+const delivBind=()=>{delivRender();document.getElementById("f_cubes").addEventListener("input",delivRender)};
+const readForm=()=>{const o={};for(const [k] of FORM)o[k]=k==="deliv"?[...document.querySelectorAll("#delivBox .dv")].map(i=>i.value.replace(/[,،]/g," ").trim()).join(","):val("f_"+k);o.match=val("f_match");return o};
 const cubesOk=n=>Number.isInteger(n)&&n>0&&n<=60;
 function formLink(box,c,name,x,o){
  const url=URL.createObjectURL(pdfFromPages(intakePages(name,x,o)));
@@ -372,7 +380,8 @@ async function staffHome(){
  <h2>بانتظار موافقة المدير</h2>`+(mine.length?mine.map(p=>`<div class="card"><b>${esc(p.cname)}</b><div class="muted">${esc(p.site)} · ${esc(p.date)}${p.place?" · "+esc(p.place):""} · ${esc(p.count)} عينات</div><button class="alt" data-print="${esc(p.id)}">📄 طلب الإدخال PDF</button><div></div></div>`).join(""):`<p class="muted">لا يوجد.</p>`);
  on("back",()=>signOut(auth));
  const by=id=>document.getElementById(id);
- by("n").oninput=()=>{const n=num(val("n"));by("f_cubes").value=cubesOk(n*2)?n*2:""};
+ by("n").oninput=()=>{const n=num(val("n"));by("f_cubes").value=cubesOk(n*2)?n*2:"";delivRender()};
+ delivBind();
  by("sc").onchange=()=>{by("f_phone").value=cs.find(c=>c.id===val("sc"))?.phone||""};
  on("send",async()=>{
   const info=cs.find(c=>c.id===val("sc")),site=val("s"),n=num(val("n")),form=readForm();
@@ -426,6 +435,7 @@ async function intake(c,x,info){
  el.innerHTML=head("طلب إدخال مكعبات","رجوع")
  +`<div class="card"><b>${esc(info.name)}</b><div class="muted">المشروع: ${esc(x.site)} · تاريخ الصب: ${esc(x.date)}</div><div class="muted">الجزء المصبوب: ${esc(x.place||"—")}</div><div class="muted">كسر 7 أيام: ${plus(x.date,7)} · كسر 28 يوم: ${plus(x.date,28)}</div></div>`
  +formInputs(d)+`<br><br><button id="saveForm">💾 حفظ الطلب</button><br><br><button class="alt" id="printForm">📄 طلب الإدخال PDF</button><div id="ffile"></div>`;
+ delivBind();
  const save=async()=>{const o=readForm();if(!cubesOk(num(o.cubes))){say("اكتب عدد المكعبات (من 1 إلى 60)");return null}await setDoc(formRef(x.id),o);return o};
  on("back",async()=>{view.open=x.id;await customer()});
  on("saveForm",async()=>{if(await save())say("تم حفظ الطلب")});
@@ -487,7 +497,7 @@ function intakePages(name,x,o){
    line(L,y+rh,i%2?R:R-80,y+rh);
    const put=(value,right,w)=>text(value,right-w/2,y+29,w-8,{align:"center"});
    if(i%2===0)put(sample,R,80);
-   put(deliv[sample-1]||sample,R-80,105);put(i+1,R-185,95);put(i%2?28:7,R-430,110);
+   put(deliv[sample-1]||"",R-80,105);put(i+1,R-185,95);put(i%2?28:7,R-430,110);
   }
   let y=bottom+48;
   const dots=(label,value,right,width)=>field(label,value,right,y,width);
