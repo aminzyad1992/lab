@@ -428,6 +428,52 @@ async function review(){
  });
 }
 
+// بحث تقارير الزبون بالإيميل: الطلب ينفذه سكربت الإكسل
+const jobRef=id=>doc(db,"private","_jobs","items",id);
+async function mailSearch(c,info){
+ let state,found=[],jobs=[];
+ try{
+  state=(await getDoc(doc(db,"private","_search","items",c))).data();
+  found=(await list("private","_found","items")).filter(f=>f.c===c).sort((a,b)=>String(a.pour).localeCompare(String(b.pour))||String(a.no).localeCompare(String(b.no)));
+  jobs=await list("private","_jobs","items");
+ }catch(e){console.warn(e)}
+ const waiting=id=>jobs.some(j=>j.found===id);
+ const html=`<details class="card" id="ms" ${view.ms===c?"open":""}><summary>🔍 بحث تقارير بالإيميل${found.length?` (${found.length})`:""}</summary>
+ <label>اسم طالب الفحص (مثل ما هو بالتقرير)</label><input id="msName" value="${esc(state?.name||info.name)}">
+ <label>اسم العمارة (اختياري)</label><input id="msSite" value="${esc(state?.site||"")}">
+ <label>من تاريخ</label><input id="msFrom" type="date" value="${esc(state?.from||plus(today(),-90))}"><br><br><button id="msGo">ابحث</button>
+ ${state?`<p class="muted">${esc(state.status)}</p><button class="alt" id="msRefresh">🔄 تحديث النتائج</button>`:""}`
+ +found.map((f,i)=>`<div class="card"><b>C-${esc(f.no)}</b> <span class="muted">تقرير ${esc(f.age)} ${f.age==="28"?"يوم":"أيام"} · ${esc(f.file)}</span>`
+  +(waiting(f.id)?`<p class="muted">⏳ قيد الإضافة (خلال 5 دقايق)</p>`:`<label>تاريخ الصب</label><input id="fd${i}" type="date" value="${esc(f.pour)}">
+  <label>المشروع / العمارة</label><input id="fs${i}" value="${esc(f.site)}">
+  <label>مكان الصب</label><input id="fp${i}">
+  <label>عدد العينات</label><input id="fn${i}" inputmode="numeric" value="${esc(f.samples||"")}">
+  <label>سعر العينة</label><input id="fr${i}" inputmode="decimal"><br><br><button id="fok${i}">✅ إضافة</button><br><br><button class="warn" id="fno${i}">❌ مش إله</button>`)+`</div>`).join("")+`</details>`;
+ const bind=()=>{
+  const d=document.getElementById("ms");d.ontoggle=()=>{view.ms=d.open?c:null};
+  on("msRefresh",async()=>{view.ms=c;await customer()});
+  on("msGo",async()=>{
+   const name=val("msName"),site=val("msSite"),from=val("msFrom");
+   if(!name||!from)return say("اكتب اسم طالب الفحص والتاريخ");
+   await setDoc(doc(db,"private","_search","items",c),{name,site,from,status:"⏳ الطلب وصل، ببلش خلال 5 دقايق"});
+   await setDoc(jobRef("search_"+c),{type:"search",c,name,site,from});
+   view.ms=c;await customer();say("تم إرسال طلب البحث");
+  });
+  found.forEach((f,i)=>{
+   on("fok"+i,async()=>{
+    const pour=val("fd"+i),site=val("fs"+i),count=num(val("fn"+i)),price=num(val("fr"+i));
+    if(!pour||!site)return say("اكتب تاريخ الصب واسم المشروع");
+    if(!(Number.isInteger(count)&&count>0))return say("عدد العينات غير صحيح");
+    if(!(price>=0))return say("السعر غير صحيح");
+    await setDoc(jobRef("add_"+f.id),{type:"add",c,found:f.id,key:f.key,no:f.no,letter:f.letter||"",ms:f.ms,pour,site,place:val("fp"+i),count,price});
+    view.ms=c;await customer();
+   });
+   on("fno"+i,async()=>{await deleteDoc(doc(db,"private","_found","items",f.id));view.ms=c;await customer()});
+  });
+ };
+ return {html,bind};
+}
+
 async function intake(c,x,info){
  el.innerHTML="جاري التحميل...";
  const saved=(await getDoc(formRef(x.id))).data();
@@ -617,6 +663,8 @@ async function customer(){
   +`<details class="card"><summary>${info.phone?"تعديل رقم الواتساب":"+ إضافة رقم واتساب الزبون"}</summary><label>رقم الجوال (مثل 0599123456 أو 972599123456)</label><input id="phone" type="tel" value="${esc(info.phone||"")}"><br><br><button id="savePhone">حفظ الرقم</button></details>`;
  if(!isAdmin)h+=contact(`مرحباً، أنا ${info.name} (${c}).`);
  if(isAdmin)h+=`<details class="card"><summary>🔑 كلمة سر جديدة للزبون</summary><label>كلمة السر الجديدة (8 خانات على الأقل)</label><input id="newpw" autocomplete="off"><br><br><button id="reset">تغيير كلمة السر</button></details>`;
+ const ms=isAdmin?await mailSearch(c,info):null;
+ if(ms)h+=ms.html;
  h+=`<label>نوع الفحص</label><select id="ftype"><option value="">جميع الفحوصات</option>${TYPES.map(t=>`<option ${t===view.type?"selected":""}>${t}</option>`).join("")}</select>`;
  if(sites.length>1)h+=`<label>الورشة</label><select id="site"><option value="">كل الورشات</option>${sites.map(s=>`<option value="${esc(s)}" ${s===view.site?"selected":""}>${codeOf(s)?esc(codeOf(s))+" · ":""}${esc(s)}</option>`).join("")}</select>`;
  h+=`<div class="card total"><div class="row"><span>المبلغ</span><b>${money(due)}</b></div><div class="row"><span>الدفعات</span><b>${money(paid)}</b></div><div class="row"><span>المتبقي</span><b style="font-size:20px">${money(due-paid)}</b></div></div>`;
@@ -651,6 +699,7 @@ async function customer(){
  <div class="row"><span>المبلغ</span><b>${money(amount(x))}</b></div>${reports(x)}${isAdmin&&x.type===FRESH?`<button class="alt" data-form="${esc(x.id)}">📋 طلب الإدخال</button> `:""}${isAdmin?`<button class="alt" data-edit="${esc(x.id)}">✏️ تعديل</button> `:""}${del("casts",x.id)}</details>`).join(""):`<p class="muted">لا يوجد.</p>`);
  h+=`<h2>الدفعات</h2>`+(P.length?P.map(x=>`<div class="card"><div class="row"><b>${esc(x.method)}</b><b>${money(x.amount)}</b></div><div class="muted">${esc(x.date)} · ${x.code?esc(x.code)+" · ":""}${esc(x.site)} ${esc(x.note)}</div><button class="alt" data-receipt="${esc(x.id)}">🧾 سند قبض PDF</button><div></div>${del("payments",x.id)}</div>`).join(""):`<p class="muted">لا يوجد.</p>`);
  el.innerHTML=h;
+ if(ms)ms.bind();
  on("back",async()=>isAdmin?home():signOut(auth));
  el.querySelectorAll("[data-receipt]").forEach(b=>b.onclick=()=>{try{
   const p=pays.find(x=>x.id===b.dataset.receipt),url=URL.createObjectURL(pdfFromPages([receiptPage(c,info.name,p,sum(casts,amount)-sum(pays,x=>x.amount))]));
