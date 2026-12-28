@@ -438,11 +438,14 @@ async function mailSearch(c,info){
   jobs=await list("private","_jobs","items");
  }catch(e){console.warn(e)}
  const waiting=id=>jobs.some(j=>j.found===id);
+ const running=jobs.some(j=>j.id==="search_"+c);
+ const status=!running&&String(state?.status).startsWith("⏳")?"⏹ البحث متوقف":state?.status;
  const html=`<details class="card" id="ms" ${view.ms===c?"open":""}><summary>🔍 بحث تقارير بالإيميل${found.length?` (${found.length})`:""}</summary>
  <label>اسم طالب الفحص (مثل ما هو بالتقرير)</label><input id="msName" value="${esc(state?.name||info.name)}">
  <label>اسم العمارة (اختياري)</label><input id="msSite" value="${esc(state?.site||"")}">
  <label>من تاريخ</label><input id="msFrom" type="date" value="${esc(state?.from||plus(today(),-90))}"><br><br><button id="msGo">ابحث</button>
- ${state?`<p class="muted">${esc(state.status)}</p><button class="alt" id="msRefresh">🔄 تحديث النتائج</button>`:""}`
+ ${running?`<br><br><button class="warn" id="msStop">⏹ إيقاف البحث</button>`:""}
+ ${state?`<p class="muted">${esc(status)}</p><button class="alt" id="msRefresh">🔄 تحديث النتائج</button>`:""}`
  +found.map((f,i)=>`<div class="card"><b>C-${esc(f.no)}</b> <span class="muted">تقرير ${esc(f.age)} ${f.age==="28"?"يوم":"أيام"} · ${esc(f.file)}</span>`
   +(waiting(f.id)?`<p class="muted">⏳ قيد الإضافة (خلال 5 دقايق)</p>`:`<label>تاريخ الصب</label><input id="fd${i}" type="date" value="${esc(f.pour)}">
   <label>المشروع / العمارة</label><input id="fs${i}" value="${esc(f.site)}">
@@ -452,6 +455,11 @@ async function mailSearch(c,info){
  const bind=()=>{
   const d=document.getElementById("ms");d.ontoggle=()=>{view.ms=d.open?c:null};
   on("msRefresh",async()=>{view.ms=c;await customer()});
+  on("msStop",async()=>{
+   await deleteDoc(jobRef("search_"+c));
+   await setDoc(doc(db,"private","_search","items",c),{status:"⏹ تم إيقاف البحث"},{merge:true});
+   view.ms=c;await customer();say("تم إيقاف البحث");
+  });
   on("msGo",async()=>{
    const name=val("msName"),site=val("msSite"),from=val("msFrom");
    if(!name||!from)return say("اكتب اسم طالب الفحص والتاريخ");
