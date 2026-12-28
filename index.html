@@ -92,7 +92,8 @@ async function openPdf(c,cast,f,button){
 }
 function reports(x){
  const slots=x.type===FRESH?[["f7","تقرير 7 أيام"],["f28","تقرير 28 يوم"]]:[["f7","تقرير الفحص"]];
- const when=k=>x[k]?"صدر بتاريخ "+new Date(Number(x[k].key.split("-")[1])).toLocaleDateString("en-CA"):x.type===FRESH?"موعد صدوره "+plus(x.date,k==="f7"?7:28):"لم يصدر بعد";
+ const due=k=>plus(x.date,k==="f7"?7:28);
+ const when=k=>x[k]?"صدر بتاريخ "+(x.type===FRESH?due(k):new Date(Number(x[k].key.split("-")[1])).toLocaleDateString("en-CA")):x.type===FRESH?"موعد صدوره "+due(k):"لم يصدر بعد";
  return slots.map(([k,t])=>`<div class="muted">${t}: ${when(k)}${x[k==="f7"?"r7":"r28"]?" · رقم "+esc(x[k==="f7"?"r7":"r28"]):""}</div>`+(x[k]?`<button class="alt" data-pdf="${k}" data-id="${esc(x.id)}">📄 ${t}</button>`:"")
   +(isAdmin?`<label class="up">${x[k]?"تبديل":"رفع"} ${t} (PDF)<input type="file" accept="application/pdf,.pdf" data-up="${k}" data-id="${esc(x.id)}"></label>`:"")).join("");
 }
@@ -578,7 +579,14 @@ async function home(){
  const cs=(await list("customers")).sort((a,b)=>a.id.localeCompare(b.id));
  let waiting=0,emp;
  try{waiting=(await list("pending")).length;emp=(await list("users")).find(u=>u.role==="staff")}catch(e){console.warn(e)}
- el.innerHTML=head("الزبائن","خروج")+(waiting?`<button class="warn" id="review" style="background:#fdf0c8">🔔 ${waiting} إدخال جديد بانتظار موافقتك</button><br><br>`:"")+`<details class="card"><summary>+ إضافة زبون</summary>
+ let visits=[],seen=0;
+ try{visits=(await list("visits")).filter(v=>v.times?.length).sort((a,b)=>b.times[0]-a.times[0])}catch(e){console.warn(e)}
+ try{seen=Number(localStorage.getItem("visitsSeen"))||0}catch(e){}
+ const fresh=visits.reduce((t,v)=>t+v.times.filter(x=>x>seen).length,0);
+ const stamp=t=>new Date(t).toLocaleDateString("en-CA")+" · الساعة "+new Date(t).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
+ const nameOf=id=>cs.find(c=>c.id===id)?.name||id;
+ const visitsCard=`<details class="card" id="visits"${fresh?' style="background:#fdf0c8"':""}><summary>👀 زيارات الزباين${fresh?` (🔔 ${fresh} جديدة)`:""}</summary>`+(visits.length?visits.map(v=>`<details class="card"><summary>${v.times[0]>seen?"🔔 ":""}${esc(nameOf(v.id))} — ${v.times.length===1?"مرة":v.times.length===2?"مرتين":v.times.length+" مرات"}<div class="muted">آخر زيارة: ${stamp(v.times[0])}</div></summary>${v.times.map(t=>`<div class="muted">${stamp(t)}</div>`).join("")}</details>`).join(""):`<p class="muted">لا يوجد زيارات بعد.</p>`)+`</details>`;
+ el.innerHTML=head("الزبائن","خروج")+visitsCard+(waiting?`<button class="warn" id="review" style="background:#fdf0c8">🔔 ${waiting} إدخال جديد بانتظار موافقتك</button><br><br>`:"")+`<details class="card"><summary>+ إضافة زبون</summary>
  <label>الرقم المرجعي (أحرف إنجليزية وأرقام، مثل C001)</label><input id="ref" autocapitalize="characters">
  <label>اسم الزبون</label><input id="name">
  <label>كلمة سر الزبون (8 خانات على الأقل)</label><input id="pw" autocomplete="off"><br><br><button id="add">حفظ الزبون</button></details>
@@ -610,6 +618,7 @@ async function home(){
   show();
   if(!index){try{q.loading??=buildings();index=await q.loading;show()}catch(e){q.loading=null;fail(e)}}
  };
+ document.getElementById("visits").addEventListener("toggle",e=>{if(e.target.open&&visits.length){try{localStorage.setItem("visitsSeen",visits[0].times[0])}catch(err){}}});
  on("back",()=>signOut(auth));
  on("debts",debts);
  on("review",review);
@@ -773,7 +782,24 @@ async function customer(){
  });
 }
 
+// زيارات الزبون: 3 مرات باليوم كحد أقصى، ويُحفظ آخر يوم زيارة فقط
+async function logVisit(c){
+ try{
+  const key="visit_"+c,now=Date.now();
+  let last=0;try{last=Number(localStorage.getItem(key))||0}catch(e){}
+  if(now-last<30*60*1000)return;
+  try{localStorage.setItem(key,now)}catch(e){}
+  const ref=doc(db,"visits",c),old=(await getDoc(ref)).data()||{};
+  const today=(old.times||[]).filter(t=>new Date(t).toDateString()===new Date(now).toDateString());
+  if(today.length>=3)return;
+  await setDoc(ref,{times:[now,...today]});
+ }catch(e){console.warn(e)}
+}
+let visitor=null;
+document.addEventListener("visibilitychange",()=>{if(visitor&&document.visibilityState==="visible")logVisit(visitor)});
+
 onAuthStateChanged(auth,async user=>{
+ visitor=null;
  try{
   if(!user)return login();
   isAdmin=user.uid===ADMIN;
@@ -781,7 +807,7 @@ onAuthStateChanged(auth,async user=>{
   const u=await getDoc(doc(db,"users",user.uid));
   if(!u.exists()){say("الحساب غير مفعل");return signOut(auth)}
   if(u.data().role==="staff"){staff={uid:user.uid,name:u.data().name};return await staffHome()}
-  view={c:u.data().customerId,site:null};await customer();
+  view={c:u.data().customerId,site:null};visitor=view.c;logVisit(visitor);await customer();
  }catch(e){fail(e)}
 });
 </script>
