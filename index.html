@@ -82,10 +82,41 @@ async function uploadPdf(c,x,slot,file){
  await changed(c,"casts",x.id);
  say("تم رفع التقرير");await customer();
 }
-async function openPdf(c,cast,f,button){
- button.disabled=true;button.textContent="جاري التحميل...";
+async function pdfParts(c,cast,f){
  const parts=[];
  for(let i=0;i<f.parts;i++){const d=await getDoc(doc(db,...partPath(c,cast,f,i)));if(!d.exists())throw new Error("الملف ناقص، ارفعه مرة ثانية");parts.push(d.data().data.toUint8Array())}
+ return parts;
+}
+// مكتبة دمج ملفات PDF (تُحمّل عند الحاجة فقط)
+const loadPdfLib=()=>window.PDFLib?Promise.resolve(window.PDFLib):new Promise((ok,no)=>{
+ const s=document.createElement("script");s.src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js";
+ s.onload=()=>ok(window.PDFLib);s.onerror=()=>{s.remove();no(new Error("تعذر تحميل أداة الدمج، تأكد من الإنترنت"))};document.head.appendChild(s);
+});
+// ملف العمارة: كل تقارير العمارة بملف واحد حسب تاريخ الصب
+async function buildingFile(c,site,casts,button){
+ const label=button.textContent;button.disabled=true;button.textContent="جاري التجميع...";
+ try{
+  const {PDFDocument}=await loadPdfLib(),out=await PDFDocument.create();
+  const files=[...casts].sort((a,b)=>a.date.localeCompare(b.date)).flatMap(x=>["f7","f28"].filter(k=>x[k]).map(k=>[x.id,x[k]]));
+  const done=new Set();let n=0,bad=0;
+  for(const [id,f] of files){
+   button.textContent=`جاري التجميع ${++n} من ${files.length}...`;
+   const data=new Uint8Array(await new Blob(await pdfParts(c,id,f)).arrayBuffer());
+   // نفس الملف مرفوع على 7 و28 يوم يدخل مرة واحدة
+   const sum=data.length+"-"+crc(data);if(done.has(sum))continue;done.add(sum);
+   try{const src=await PDFDocument.load(data);(await out.copyPages(src,src.getPageIndices())).forEach(p=>out.addPage(p))}catch(e){console.warn(e);bad++}
+  }
+  if(!out.getPageCount())throw new Error("تعذر دمج التقارير، افتحها كل واحد لحاله");
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([await out.save()],{type:"application/pdf"}));
+  a.download=`تقارير ${site.replace(/[\\/:*?"<>|]/g," ")} ${c}.pdf`;a.target="_blank";a.className="pdf";a.textContent="✅ اضغط لفتح ملف العمارة";
+  button.replaceWith(a);
+  if(bad)say(`انتبه: ${bad} تقرير ما قدرنا ندمجه، افتحه لحاله`);
+ }catch(e){button.disabled=false;button.textContent=label;fail(e)}
+}
+async function openPdf(c,cast,f,button){
+ button.disabled=true;button.textContent="جاري التحميل...";
+ const parts=await pdfParts(c,cast,f);
  const a=document.createElement("a");
  a.href=URL.createObjectURL(new Blob(parts,{type:"application/pdf"}));a.target="_blank";a.className="pdf";a.textContent="✅ اضغط لفتح التقرير";
  button.replaceWith(a);
@@ -685,6 +716,8 @@ async function customer(){
  h+=`<label>نوع الفحص</label><select id="ftype"><option value="">جميع الفحوصات</option>${TYPES.map(t=>`<option ${t===view.type?"selected":""}>${t}</option>`).join("")}</select>`;
  if(sites.length>1)h+=`<label>الورشة</label><select id="site"><option value="">كل الورشات</option>${sites.map(s=>`<option value="${esc(s)}" ${s===view.site?"selected":""}>${codeOf(s)?esc(codeOf(s))+" · ":""}${esc(s)}</option>`).join("")}</select>`;
  h+=`<div class="card total"><div class="row"><span>المبلغ</span><b>${money(due)}</b></div><div class="row"><span>الدفعات</span><b>${money(paid)}</b></div><div class="row"><span>المتبقي</span><b style="font-size:20px">${money(due-paid)}</b></div></div>`;
+ const reportsIn=shown.some(x=>x.f7||x.f28);
+ if(reportsIn)h+=view.site!==null?`<button id="bfile">📁 ملف العمارة: كل التقارير (PDF)</button><br><br>`:`<p class="muted">📁 لتنزيل كل تقارير عمارة بملف واحد، اختر الورشة.</p>`;
  if(isAdmin){
   const siteField=id=>`<label>العمارة / الورشة</label><input id="${id}" list="sl" value="${esc(view.site||"")}">`;
   const ed=casts.find(x=>x.id===view.edit),v=k=>esc(ed?ed[k]||"":"");
@@ -748,6 +781,7 @@ async function customer(){
   await setDoc(doc(db,"customers",c),{blocked:!info.blocked},{merge:true});await customer();
  });
  el.querySelectorAll("[data-up]").forEach(i=>i.onchange=()=>uploadPdf(c,casts.find(x=>x.id===i.dataset.id),i.dataset.up,i.files[0]).catch(fail));
+ const bf=document.getElementById("bfile");if(bf)bf.onclick=()=>buildingFile(c,view.site,shown,bf);
  el.querySelectorAll("[data-pdf]").forEach(b=>b.onclick=()=>openPdf(c,b.dataset.id,casts.find(x=>x.id===b.dataset.id)[b.dataset.pdf],b).catch(e=>{b.disabled=false;fail(e)}));
  const ci=document.getElementById("code");if(ci)ci.oninput=()=>{const m=casts.find(x=>x.code&&x.code===ci.value.trim().toUpperCase());if(m)document.getElementById("s").value=m.site};
  on("addCast",async()=>{
