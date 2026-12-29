@@ -776,6 +776,19 @@ async function customer(){
  if(isAdmin)h+=`<button class="${info.blocked?"":"warn"}" id="block">${info.blocked?"✅ إعادة تفعيل دخول الزبون":"⛔ إيقاف دخول الزبون"}</button>`;
  if(isAdmin)h+=(info.phone?`<a class="pdf" href="${esc(waLink(c,info))}" target="_blank" rel="noopener">📱 رسالة واتساب: التقرير جاهز</a>`:"")
   +`<details class="card"><summary>${info.phone?"تعديل رقم الواتساب":"+ إضافة رقم واتساب الزبون"}</summary><label>رقم الجوال (مثل 0599123456 أو 972599123456)</label><input id="phone" type="tel" value="${esc(info.phone||"")}"><br><br><button id="savePhone">حفظ الرقم</button></details>`;
+ // إشعار الزبون بالتقارير التي رُفعت بعد آخر مرة ضغط فيها «شفتهم» (أول مرة: آخر 7 أيام)
+ let newest=0;
+ if(!isAdmin){
+  let seen=0;try{seen=Number(localStorage.getItem("seen_"+c))||0}catch(e){}
+  if(!seen)seen=Date.now()-7*864e5;
+  const news=casts.flatMap(x=>["f7","f28"].filter(k=>x[k]).map(k=>({x,k,at:Number(x[k].key.split("-")[1])}))).filter(r=>r.at>seen).sort((a,b)=>b.at-a.at);
+  if(news.length){
+   newest=news[0].at;
+   h+=`<div class="card" id="news" style="background:#fdf0c8"><b>🔔 وصلك ${news.length===1?"تقرير جديد":news.length===2?"تقريران جديدان":news.length+" تقارير جديدة"}</b>`+news.map(({x,k})=>{
+    const no=x[k==="f7"?"r7":"r28"],age=x.type===FRESH?(k==="f7"?"تقرير 7 أيام":"تقرير 28 يوم"):"تقرير الفحص";
+    return `<div style="border-top:1px solid #e0c97a;margin-top:8px;padding-top:8px"><div><b>${age}</b>${no?" · رقم "+esc(no):""}</div><div class="muted">${x.place?"مكان الصب: "+esc(x.place)+" · ":""}تاريخ الصب: ${esc(x.date)}${sites.length>1&&x.site?" · "+esc(x.site):""}</div><button class="alt" data-pdf="${k}" data-id="${esc(x.id)}">📄 فتح التقرير</button></div>`}).join("")+`<br><button id="newsOk">✔️ تمام، شفتهم</button></div>`;
+  }
+ }
  if(!isAdmin)h+=contact(`مرحباً، أنا ${info.name} (${c}).`);
  if(isAdmin)h+=`<details class="card"><summary>🔑 كلمة سر جديدة للزبون</summary><label>كلمة السر الجديدة (8 خانات على الأقل)</label><input id="newpw" autocomplete="off"><br><br><button id="reset">تغيير كلمة السر</button></details>`;
  const ms=isAdmin?await mailSearch(c,info):null;
@@ -861,6 +874,7 @@ async function customer(){
   await customer();
  });
  on("plRefresh",customer);
+ on("newsOk",()=>{try{localStorage.setItem("seen_"+c,newest)}catch(e){}document.getElementById("news").remove()});
  const bf=document.getElementById("bfile");if(bf)bf.onclick=()=>buildingFile(c,view.site,shown,bf);
  el.querySelectorAll("[data-pdf]").forEach(b=>b.onclick=()=>openPdf(c,b.dataset.id,casts.find(x=>x.id===b.dataset.id)[b.dataset.pdf],b).catch(e=>{b.disabled=false;fail(e)}));
  const ci=document.getElementById("code");if(ci)ci.oninput=()=>{const m=casts.find(x=>x.code&&x.code===ci.value.trim().toUpperCase());if(m)document.getElementById("s").value=m.site};
