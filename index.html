@@ -780,6 +780,13 @@ async function customer(){
  if(isAdmin)h+=`<details class="card"><summary>🔑 كلمة سر جديدة للزبون</summary><label>كلمة السر الجديدة (8 خانات على الأقل)</label><input id="newpw" autocomplete="off"><br><br><button id="reset">تغيير كلمة السر</button></details>`;
  const ms=isAdmin?await mailSearch(c,info):null;
  if(ms)h+=ms.html;
+ if(isAdmin){
+  const empty=casts.filter(x=>!x.place&&(x.f7||x.f28)).length;
+  let st,busy=false;
+  try{st=(await getDoc(doc(db,"private","_search","items","place_"+c))).data();busy=(await getDoc(jobRef("place_"+c))).exists()}catch(e){console.warn(e)}
+  if(busy)h+=`<div class="card"><div class="muted">🏗️ ${esc(st?.status||"")}</div><button class="alt" id="plRefresh">🔄 تحديث</button></div>`;
+  else if(empty)h+=`<button class="alt" id="plGo">🏗️ تعبئة مكان الصب من التقارير (${empty})</button>${st?`<p class="muted">${esc(st.status)}</p>`:"<br><br>"}`;
+ }
  h+=`<label>نوع الفحص</label><select id="ftype"><option value="">جميع الفحوصات</option>${TYPES.map(t=>`<option ${t===view.type?"selected":""}>${t}</option>`).join("")}</select>`;
  if(sites.length>1)h+=`<label>الورشة</label><select id="site"><option value="">كل الورشات</option>${sites.map(s=>`<option value="${esc(s)}" ${s===view.site?"selected":""}>${codeOf(s)?esc(codeOf(s))+" · ":""}${esc(s)}</option>`).join("")}</select>`;
  h+=`<div class="card total"><div class="row"><span>المبلغ</span><b>${money(due)}</b></div><div class="row"><span>الدفعات</span><b>${money(paid)}</b></div><div class="row"><span>المتبقي</span><b style="font-size:20px">${money(due-paid)}</b></div></div>`;
@@ -848,6 +855,12 @@ async function customer(){
   await setDoc(doc(db,"customers",c),{blocked:!info.blocked},{merge:true});await customer();
  });
  el.querySelectorAll("[data-up]").forEach(i=>i.onchange=()=>uploadPdf(c,casts.find(x=>x.id===i.dataset.id),i.dataset.up,i.files[0]).catch(fail));
+ on("plGo",async()=>{
+  await setDoc(doc(db,"private","_search","items","place_"+c),{status:"⏳ الطلب وصل، ببلش خلال 5 دقايق"});
+  await setDoc(jobRef("place_"+c),{type:"place",c});
+  await customer();
+ });
+ on("plRefresh",customer);
  const bf=document.getElementById("bfile");if(bf)bf.onclick=()=>buildingFile(c,view.site,shown,bf);
  el.querySelectorAll("[data-pdf]").forEach(b=>b.onclick=()=>openPdf(c,b.dataset.id,casts.find(x=>x.id===b.dataset.id)[b.dataset.pdf],b).catch(e=>{b.disabled=false;fail(e)}));
  const ci=document.getElementById("code");if(ci)ci.oninput=()=>{const m=casts.find(x=>x.code&&x.code===ci.value.trim().toUpperCase());if(m)document.getElementById("s").value=m.site};
