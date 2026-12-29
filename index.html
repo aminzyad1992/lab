@@ -69,18 +69,51 @@ const PART=900000, MAX=5*1024*1024;
 const changed=async(c,coll,id)=>{try{await setDoc(doc(db,"private","_sync","changes",id),{c,coll})}catch(e){console.warn(e)}};
 const partPath=(c,cast,f,i)=>["customers",c,"casts",cast,"files",f.key+"_"+i];
 async function removePdf(c,cast,f){if(f)for(let i=0;i<f.parts;i++)await deleteDoc(doc(db,...partPath(c,cast,f,i)))}
+// تصغير ملف أكبر من الحد: كل صفحة تصير صورة JPEG بدقة مناسبة للقراءة والطباعة
+const PDFJS="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/";
+async function shrinkPdf(data){
+ let pdfjs,PDFLib;
+ try{[pdfjs,PDFLib]=await Promise.all([import(PDFJS+"pdf.min.mjs"),loadPdfLib()])}catch(e){throw new Error("تعذر تحميل أداة الضغط، تأكد من الإنترنت")}
+ pdfjs.GlobalWorkerOptions.workerSrc=PDFJS+"pdf.worker.min.mjs";
+ const task=pdfjs.getDocument({data:data.slice(),isEvalSupported:false}),src=await task.promise;
+ try{
+  // نبدأ بأعلى جودة، وننزل فقط إذا بقي الملف كبيراً
+  for(const [side,q] of [[1800,.75],[1600,.6],[1300,.5]]){
+   const out=await PDFLib.PDFDocument.create();let total=0;
+   for(let n=1;n<=src.numPages&&total<=MAX;n++){
+    say(`جاري ضغط الملف... صفحة ${n} من ${src.numPages}`);
+    const page=await src.getPage(n),base=page.getViewport({scale:1}),view=page.getViewport({scale:side/Math.max(base.width,base.height)});
+    const cv=document.createElement("canvas");cv.width=Math.round(view.width);cv.height=Math.round(view.height);
+    const g=cv.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,cv.width,cv.height);
+    await page.render({canvasContext:g,viewport:view}).promise;
+    const jpg=Uint8Array.from(atob(cv.toDataURL("image/jpeg",q).split(",")[1]),ch=>ch.charCodeAt(0));
+    cv.width=cv.height=0;total+=jpg.length;
+    out.addPage([base.width,base.height]).drawImage(await out.embedJpg(jpg),{x:0,y:0,width:base.width,height:base.height});
+   }
+   if(total<=MAX){const small=await out.save();if(small.length<=MAX)return small}
+  }
+  return null;
+ }finally{task.destroy()}
+}
 async function uploadPdf(c,x,slot,file){
  if(!file)return;
- const data=new Uint8Array(await file.arrayBuffer());
+ let data=new Uint8Array(await file.arrayBuffer());
  if(String.fromCharCode(...data.slice(0,4))!=="%PDF")return say("الملف ليس PDF");
- if(data.length>MAX)return say("الملف أكبر من 5 ميجا، صغّره وحاول مرة ثانية");
+ let shrunk="";
+ if(data.length>MAX){
+  if(data.length>40*1024*1024)return say("الملف أكبر من 40 ميجا، امسحه بدقة أقل");
+  const mb=n=>(n/1048576).toFixed(1),before=data.length;
+  data=await shrinkPdf(data);
+  if(!data)return say("ما قدرنا نصغّره لأقل من 5 ميجا، امسحه بدقة أقل");
+  shrunk=` (صغّرناه من ${mb(before)} لـ ${mb(data.length)} ميجا، افتحه وتأكد إنه واضح)`;
+ }
  say("جاري رفع التقرير... لا تغلق الصفحة");
  const f={key:slot+"-"+Date.now(),parts:Math.ceil(data.length/PART)};
  for(let i=0;i<f.parts;i++)await setDoc(doc(db,...partPath(c,x.id,f,i)),{data:Bytes.fromUint8Array(data.slice(i*PART,(i+1)*PART))});
  await setDoc(doc(db,"customers",c,"casts",x.id),{[slot]:f},{merge:true});
  await removePdf(c,x.id,x[slot]);
  await changed(c,"casts",x.id);
- say("تم رفع التقرير");await customer();
+ await customer();say("تم رفع التقرير"+shrunk);
 }
 async function pdfParts(c,cast,f){
  const parts=[];
@@ -368,7 +401,33 @@ async function expenses(){
 const formRef=id=>doc(db,"private","_forms","items",id);
 const FORM=[["no","رقم التقرير (بعد C-)"],["phone","رقم الهاتف"],["address","العنوان"],["ctype","نوع الباطون (مثل B400)"],["source","مصدر الباطون"],["qty","كمية الباطون (م³)"],["size","حجم المكعب (سم)"],["cubes","عدد المكعبات"],["deliv","أرقام الإرساليات"],["prep","حضّر العينات"],["brought","أحضر العينات"],["bdate","تاريخ إحضار العينات","date"],["notes","ملاحظات على ظروف مراقبة الإنتاج"],["by7","تم كسر 7 أيام بواسطة"],["by28","تم كسر 28 يوم بواسطة"]];
 const formInputs=d=>FORM.map(([k,l,t])=>k==="deliv"?`<div id="delivBox" data-saved="${esc(d.deliv||"")}"></div>`:`<label>${l}</label><input id="f_${k}" type="${t||"text"}" value="${esc(d[k]||"")}">`).join("")
- +`<label>مطابقة عدد العينات للمواصفات</label><select id="f_match">${["","مطابق","غير مطابق"].map(o=>`<option value="${o}"${o===(d.match||"")?" selected":""}>${o||"—"}</option>`).join("")}</select>`;
+ +`<label>مطابقة عدد العينات للمواصفات</label><select id="f_match">${["","مطابق","غير مطابق"].map(o=>`<option value="${o}"${o===(d.match||"")?" selected":""}>${o||"—"}</option>`).join("")}</select>`
+ +`<label>✍️ توقيع المقاول / المهندس (اختياري)</label><input id="signer" placeholder="اسم الموقّع" value="${esc(d.signer||"")}"><canvas id="sig" width="600" height="220" style="display:block;width:100%;margin:6px 0;background:#fff;border:2px dashed #888;border-radius:10px;touch-action:none"></canvas><div class="muted" id="sigNote"></div><button class="alt" id="sigClear" type="button">🧽 مسح التوقيع</button>`;
+// التوقيع يُحفظ كخطوط: "س,ص س,ص;س,ص" بمقاس 600×220
+const strokes=t=>String(t||"").split(";").filter(Boolean).map(l=>l.split(" ").map(q=>q.split(",").map(Number)));
+function inkDraw(g,sig,x,y,k){
+ g.strokeStyle="#0a2a8a";g.lineWidth=Math.max(2,4*k);g.lineCap=g.lineJoin="round";
+ for(const l of strokes(sig)){g.beginPath();l.forEach(([a,b],i)=>i?g.lineTo(x+a*k,y+b*k):g.moveTo(x+a*k,y+b*k));if(l.length===1)g.lineTo(x+l[0][0]*k+1,y+l[0][1]*k);g.stroke()}
+}
+// about(): المشروع وتاريخ الصب وقت التوقيع
+function sigBind(d,about){
+ const cv=document.getElementById("sig"),g=cv.getContext("2d");
+ let line=null;
+ cv.data={sig:d.sig||"",sigAt:d.sigAt||0,sigFor:d.sigFor||""};
+ const paint=()=>{g.clearRect(0,0,600,220);inkDraw(g,cv.data.sig+(line?";"+line.join(" "):""),0,0,1);
+  document.getElementById("sigNote").textContent=cv.data.sigAt?`تم التوقيع ${new Date(cv.data.sigAt).toLocaleString("en-GB")} على: ${cv.data.sigFor}`:"يوقّع بإصبعه داخل المربع، بعد تعبئة عدد المكعبات"};
+ const at=e=>{const r=cv.getBoundingClientRect();return Math.round((e.clientX-r.left)*600/r.width)+","+Math.round((e.clientY-r.top)*220/r.height)};
+ cv.onpointerdown=e=>{e.preventDefault();try{cv.setPointerCapture(e.pointerId)}catch(err){}line=[at(e)];paint()};
+ cv.onpointermove=e=>{if(line){line.push(at(e));paint()}};
+ cv.onpointerup=cv.onpointercancel=()=>{
+  if(!line)return;
+  const a=about();
+  cv.data={sig:(cv.data.sig?cv.data.sig+";":"")+line.join(" "),sigAt:Date.now(),sigFor:`${a.site||"—"} · صب ${a.date} · ${val("f_cubes")||"—"} مكعبات`};
+  line=null;paint();
+ };
+ document.getElementById("sigClear").onclick=()=>{line=null;cv.data={sig:"",sigAt:0,sigFor:""};paint()};
+ paint();
+}
 // خانة رقم إرسالية لكل عينة (العينة = مكعبين)
 function delivRender(){
  const box=document.getElementById("delivBox"),n=Math.min(30,Math.ceil(num(val("f_cubes"))/2)||0);
@@ -377,7 +436,7 @@ function delivRender(){
  box.innerHTML=Array.from({length:n},(_,j)=>`<label>رقم إرسالية العينة ${j+1} (مكعب ${2*j+1} و ${2*j+2})</label><input class="dv" inputmode="numeric" value="${esc((kept[j]||"").trim())}">`).join("");
 }
 const delivBind=()=>{delivRender();document.getElementById("f_cubes").addEventListener("input",delivRender)};
-const readForm=()=>{const o={};for(const [k] of FORM)o[k]=k==="deliv"?[...document.querySelectorAll("#delivBox .dv")].map(i=>i.value.replace(/[,،]/g," ").trim()).join(","):val("f_"+k);o.match=val("f_match");return o};
+const readForm=()=>{const o={};for(const [k] of FORM)o[k]=k==="deliv"?[...document.querySelectorAll("#delivBox .dv")].map(i=>i.value.replace(/[,،]/g," ").trim()).join(","):val("f_"+k);o.match=val("f_match");o.signer=val("signer");Object.assign(o,document.getElementById("sig").data);return o};
 const cubesOk=n=>Number.isInteger(n)&&n>0&&n<=60;
 function formLink(box,c,name,x,o){
  const url=URL.createObjectURL(pdfFromPages(intakePages(name,x,o)));
@@ -414,6 +473,7 @@ async function staffHome(){
  const by=id=>document.getElementById(id);
  by("n").oninput=()=>{const n=num(val("n"));by("f_cubes").value=cubesOk(n*2)?n*2:"";delivRender()};
  delivBind();
+ sigBind({},()=>({site:val("s"),date:val("d")}));
  by("sc").onchange=()=>{by("f_phone").value=cs.find(c=>c.id===val("sc"))?.phone||""};
  on("send",async()=>{
   const info=cs.find(c=>c.id===val("sc")),site=val("s"),n=num(val("n")),form=readForm();
@@ -432,6 +492,7 @@ async function review(){
  for(const c of new Set(ps.map(p=>p.c)))sites[c]=[...new Set((await list("customers",c,"casts")).map(x=>x.site))];
  el.innerHTML=head("بانتظار موافقتك","رجوع")+(ps.length?ps.map((p,i)=>`<div class="card" data-p="${i}"><b>${esc(p.cname)}</b> <span class="muted">${esc(p.c)}</span>
  <div class="muted">تاريخ الصب: ${esc(p.date)}${p.place?" · "+esc(p.place):""} · ${esc(p.count)} عينات · ${esc(p.form.cubes)} مكعبات</div>
+ <div class="muted">${p.form.sig?"✍️ موقّع"+(p.form.signer?" من "+esc(p.form.signer):""):"بدون توقيع"}</div>
  <div class="muted">أدخلها: ${esc(p.byName)} · ${new Date(p.at).toLocaleString("en-GB")}</div>
  <label>اسم المشروع / الورشة</label><input id="as${i}" list="al${i}" value="${esc(p.site)}"><datalist id="al${i}">${(sites[p.c]||[]).map(x=>`<option value="${esc(x)}">`).join("")}</datalist>
  <label>كود العمارة (اختياري)</label><input id="ac${i}" autocapitalize="characters">
@@ -522,6 +583,7 @@ async function intake(c,x,info){
  +`<div class="card"><b>${esc(info.name)}</b><div class="muted">المشروع: ${esc(x.site)} · تاريخ الصب: ${esc(x.date)}</div><div class="muted">الجزء المصبوب: ${esc(x.place||"—")}</div><div class="muted">كسر 7 أيام: ${plus(x.date,7)} · كسر 28 يوم: ${plus(x.date,28)}</div></div>`
  +formInputs(d)+`<br><br><button id="saveForm">💾 حفظ الطلب</button><br><br><button class="alt" id="printForm">📄 طلب الإدخال PDF</button><div id="ffile"></div>`;
  delivBind();
+ sigBind(d,()=>x);
  const save=async()=>{const o=readForm();if(!cubesOk(num(o.cubes))){say("اكتب عدد المكعبات (من 1 إلى 60)");return null}await setDoc(formRef(x.id),o);return o};
  on("back",async()=>{view.open=x.id;await customer()});
  on("saveForm",async()=>{if(await save())say("تم حفظ الطلب")});
@@ -573,7 +635,7 @@ function intakePages(name,x,o){
   ].forEach(([a,b],i)=>{const py=400+i*46;field(a[0],a[1],R,py,540);field(b[0],b[1],R-570,py,550)});
   // الجدول
   const cols=[["رقم","العينة",80],["رقم","الإرسالية",105],["رقم","المكعب",95],["أبعاد المكعب","(سم)",150],["العمر","(يوم)",110],["الوزن","(غم)",100],["حمل الانهيار","(كيلو نيوتن)",150],["التهدل","(سم)",100],["درجة","الحرارة (°)",110],["وقت أخذ","العينة (دقيقة)",120]];
-  const top=755,hh=85,rh=42,rows=Math.min(PER,total-start),bottom=top+hh+rows*rh;
+  const top=755,hh=85,rh=o.sig?36:42,rows=Math.min(PER,total-start),bottom=top+hh+rows*rh;
   g.lineWidth=2;g.strokeRect(L,top,R-L,bottom-top);
   let cx=R;cols.forEach(([a,b,w],i)=>{text(a,cx-w/2,top+34,w-8,{bold:true,size:20,align:"center"});text(b,cx-w/2,top+66,w-8,{bold:true,size:18,align:"center"});cx-=w;if(i<cols.length-1)line(cx,top,cx,bottom)});
   line(L,top+hh,R,top+hh,2);
@@ -581,7 +643,7 @@ function intakePages(name,x,o){
    const i=start+r,sample=Math.floor(i/2)+1,y=top+hh+r*rh;
    // خانة رقم العينة تضم المكعبين
    line(L,y+rh,i%2?R:R-80,y+rh);
-   const put=(value,right,w)=>text(value,right-w/2,y+29,w-8,{align:"center"});
+   const put=(value,right,w)=>text(value,right-w/2,y+rh-13,w-8,{align:"center"});
    if(i%2===0)put(sample,R,80);
    put(deliv[sample-1]||"",R-80,105);put(i+1,R-185,95);put(i%2?28:7,R-430,110);
   }
@@ -593,6 +655,11 @@ function intakePages(name,x,o){
   const box=(px,label,checked)=>{g.lineWidth=2;g.strokeRect(px,y-24,28,28);if(checked){line(px+4,y-12,px+12,y-2,3);line(px+12,y-2,px+26,y-22,3)}text(label,px-10,y,160)};
   box(R-380,"مطابق",o.match==="مطابق");box(R-530,"غير مطابق",o.match==="غير مطابق");y+=54;
   dots("توقيع المدقق","",R,540);dots("توقيع مستلم العينات","",R-570,550);
+  if(o.sig){
+   text("توقيع المقاول / المهندس:",R,y+36,330,{bold:true});text(o.signer,R,y+72,330);
+   inkDraw(g,o.sig,R-600,y+10,0.34);
+   text("وقّع بتاريخ "+new Date(o.sigAt).toLocaleString("en-GB"),R-620,y+38,R-620-L,{size:19});text("على: "+o.sigFor,R-620,y+70,R-620-L,{size:19});
+  }
   // التذييل
   line(L,1575,R,1575,3);
   text("نابلس - حوارة - شارع كلية ابن سينا - .Nablus - Howwarah - Ibn Sina College Str",W/2,1612,1100,{align:"center",size:22});
