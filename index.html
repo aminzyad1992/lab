@@ -100,8 +100,8 @@ async function uploadPdf(c,x,slot,file){
  const done=await storePdf(c,x,slot,file);
  await customer();say(done);
 }
-// يحفظ الملف على الصبة. يرمي خطأ إذا الملف غير مقبول
-async function storePdf(c,x,slot,file,extra={}){
+// يتأكد إن الملف PDF ويصغّره إذا كان كبيراً. يرمي خطأ إذا غير مقبول
+async function preparePdf(file){
  let data=new Uint8Array(await file.arrayBuffer());
  if(String.fromCharCode(...data.slice(0,4))!=="%PDF")throw new Error("الملف ليس PDF");
  let shrunk="";
@@ -112,74 +112,17 @@ async function storePdf(c,x,slot,file,extra={}){
   if(!data)throw new Error("ما قدرنا نصغّره لأقل من 5 ميجا، امسحه بدقة أقل");
   shrunk=` (صغّرناه من ${mb(before)} لـ ${mb(data.length)} ميجا، افتحه وتأكد إنه واضح)`;
  }
+ return {data,shrunk};
+}
+async function storePdf(c,x,slot,file){
+ const {data,shrunk}=await preparePdf(file);
  say("جاري رفع التقرير... لا تغلق الصفحة");
  const f={key:slot+"-"+Date.now(),parts:Math.ceil(data.length/PART)};
  for(let i=0;i<f.parts;i++)await setDoc(doc(db,...partPath(c,x.id,f,i)),{data:Bytes.fromUint8Array(data.slice(i*PART,(i+1)*PART))});
- await setDoc(doc(db,"customers",c,"casts",x.id),{[slot]:f,...extra},{merge:true});
+ await setDoc(doc(db,"customers",c,"casts",x.id),{[slot]:f},{merge:true});
  await removePdf(c,x.id,x[slot]);
  await changed(c,"casts",x.id);
  return "تم رفع التقرير"+shrunk;
-}
-// رفع عدة تقارير مرة واحدة: رقم التقرير من اسم الملف يحدد الصبة
-const digits=v=>(String(v||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).match(/\d+/)||[""])[0];
-function fileNo(name){
- const m=name.match(/C\s*[-–_ ]\s*(\d+)(?:\s*[-–_ ]\s*([AB])(?![a-z]))?/i)||name.match(/^\s*(\d{3,6})(?:\s*[-–_ ]?\s*([AB]))?\s*(?:\(\d+\))?\.pdf$/i);
- return m?{no:m[1],age:(m[2]||"").toUpperCase()}:{no:"",age:""};
-}
-function slotFor(x,r){
- if(x.type!==FRESH)return "f7";
- if(r.age)return r.age==="B"?"f28":"f7";
- const a=r.no&&digits(x.r7)===r.no,b=r.no&&digits(x.r28)===r.no;
- if(a!==b)return b?"f28":"f7";
- return plus(x.date,28)<=new Date().toLocaleDateString("en-CA")?"f28":"f7";
-}
-async function bulk(){
- el.innerHTML=head("رفع عدة تقارير","رجوع")+`<div class="card"><p>اختار كل ملفات التقارير مرة واحدة. التطبيق بقرأ رقم التقرير من اسم الملف (مثل C-7566-B) وبوزعهم على الصبات.</p>
- <label class="up">📂 اختيار الملفات<input type="file" id="files" accept="application/pdf,.pdf" multiple></label></div><div id="plan"></div>`;
- on("back",()=>home());
- const by=id=>document.getElementById(id);
- by("files").onchange=async()=>{
-  const files=[...by("files").files];if(!files.length)return;
-  by("plan").innerHTML=`<p class="muted">جاري البحث عن الصبات...</p>`;
-  try{
-   const all=[];
-   for(const c of (await list("customers")).sort((a,b)=>a.id.localeCompare(b.id)))
-    for(const x of (await list("customers",c.id,"casts")).sort((a,b)=>b.date.localeCompare(a.date)))all.push({c:c.id,name:c.name,x});
-   const label=a=>`${a.name} · ${a.x.site} · ${a.x.date}${a.x.place?" · "+a.x.place:""}`;
-   const rows=files.map(file=>{const r=fileNo(file.name);return{file,r,hits:r.no?all.filter(a=>digits(a.x.r7)===r.no||digits(a.x.r28)===r.no):[]}});
-   by("plan").innerHTML=rows.map((w,i)=>{
-    const one=w.hits.length===1,choices=w.hits.length?w.hits:all;
-    const why=w.hits.length>1?"⚠️ الرقم على أكثر من صبة، اختار:":w.r.no?"⚠️ ما لقيت صبة عليها هاد الرقم، اختار:":"⚠️ ما في رقم تقرير باسم الملف، اختار:";
-    return `<div class="card"><b dir="ltr">${esc(w.file.name)}</b>`+(one?`<div>${esc(label(w.hits[0]))}</div>`:`<div class="muted">${why}</div><select data-row="${i}"><option value="">— تخطي —</option>${choices.map(a=>`<option value="${all.indexOf(a)}">${esc(label(a))}</option>`).join("")}</select>`)+`<div class="muted" id="st${i}"></div></div>`;
-   }).join("")+`<button id="doUp">✔️ ارفع</button>`;
-   const target=i=>{const w=rows[i];if(w.hits.length===1)return w.hits[0];const v=el.querySelector(`[data-row="${i}"]`).value;return v===""?null:all[v]};
-   const name=k=>k==="f7"?"7 أيام":"28 يوم";
-   // يبين قبل الرفع وين رايح كل ملف
-   const preview=()=>{const taken=new Set();rows.forEach((w,i)=>{
-    const a=target(i),st=by("st"+i);w.go=null;if(w.done)return;
-    if(!a){st.textContent="ما رح يترفع";return}
-    const slot=slotFor(a.x,w.r),key=a.c+"/"+a.x.id+"/"+slot,what=a.x.type===FRESH?"تقرير "+name(slot):"تقرير الفحص";
-    if(a.x[slot])st.textContent=`⏭️ ${what} موجود من قبل، رح يتخطاه`;
-    else if(taken.has(key))st.textContent=`⏭️ في ملف ثاني لنفس ${what}، رح يتخطاه`;
-    else{taken.add(key);w.go={a,slot};st.textContent="✅ رح يترفع: "+what}
-   })};
-   el.querySelectorAll("[data-row]").forEach(s=>s.onchange=preview);preview();
-   on("doUp",async()=>{
-    preview();const todo=rows.map((w,i)=>[w,i]).filter(([w])=>w.go);
-    if(!todo.length)return say("ما في ملفات جاهزة للرفع");
-    by("back").disabled=by("files").disabled=true;el.querySelectorAll("[data-row]").forEach(s=>s.disabled=true);
-    let ok=0;
-    for(const [w,i] of todo){
-     const {a,slot}=w.go,st=by("st"+i),field=slot==="f7"?"r7":"r28";st.textContent="⏳ جاري الرفع...";
-     const extra=w.r.no&&!a.x[field]?{[field]:"C-"+w.r.no}:{};
-     try{await storePdf(a.c,a.x,slot,w.file,extra);Object.assign(a.x,extra,{[slot]:true});w.done=true;ok++;st.textContent="✅ انرفع على "+(a.x.type===FRESH?"تقرير "+name(slot):"تقرير الفحص")}
-     catch(e){console.error(e);st.textContent="❌ ما انرفع: "+(e.code||e.message)}
-    }
-    by("back").disabled=by("files").disabled=false;el.querySelectorAll("[data-row]").forEach(s=>s.disabled=false);
-    say(`انرفع ${ok} من ${todo.length}`);
-   });
-  }catch(e){by("plan").innerHTML="";fail(e)}
- };
 }
 async function pdfParts(c,cast,f){
  const parts=[];
@@ -589,29 +532,66 @@ async function review(){
 
 // بحث تقارير الزبون بالإيميل: الطلب ينفذه سكربت الإكسل
 const jobRef=id=>doc(db,"private","_jobs","items",id);
+// تقارير مرفوعة من التلفون: يقرأها السكريبت وينشئ صبتها
+const upJob=id=>doc(db,"private","_uploads","items",id);
+const inbox=(uid,i)=>doc(db,"private","_inbox","items",uid+"_"+i);
+const upNote=c=>doc(db,"private","_search","items","up_"+c);
+async function sendReports(c,name,files){
+ let ok=0;const bad=[];
+ await setDoc(upNote(c),{status:""});
+ for(const [n,file] of files.entries()){
+  try{
+   const {data}=await preparePdf(file);
+   say(`جاري رفع ${n+1} من ${files.length}... لا تغلق الصفحة`);
+   const uid=Date.now().toString(36)+Math.random().toString(36).slice(2,7),parts=Math.ceil(data.length/PART);
+   for(let i=0;i<parts;i++)await setDoc(inbox(uid,i),{data:Bytes.fromUint8Array(data.slice(i*PART,(i+1)*PART))});
+   await setDoc(upJob("file_"+uid),{type:"file",c,name,uid,parts,file:file.name.replace(/\|/g,"-")});
+   ok++;
+  }catch(e){console.error(e);bad.push("❌ "+file.name+": "+(e.code||e.message))}
+ }
+ if(bad.length)await setDoc(upNote(c),{status:bad.join("\n")});
+ return ok;
+}
 async function mailSearch(c,info){
- let state,found=[],jobs=[];
+ let state,found=[],jobs=[],ups=[],note="";
  try{
   state=(await getDoc(doc(db,"private","_search","items",c))).data();
   found=(await list("private","_found","items")).filter(f=>f.c===c).sort((a,b)=>String(a.pour).localeCompare(String(b.pour))||String(a.no).localeCompare(String(b.no)));
   jobs=await list("private","_jobs","items");
+  ups=await list("private","_uploads","items");
+  note=(await getDoc(upNote(c))).data()?.status||"";
  }catch(e){console.warn(e)}
- const waiting=id=>jobs.some(j=>j.found===id);
+ const waiting=id=>[...jobs,...ups].some(j=>j.found===id);
+ const isUp=f=>String(f.key).startsWith("up|");
+ const reading=ups.filter(j=>j.c===c&&j.type==="file").length;
  const running=jobs.some(j=>j.id==="search_"+c);
  const status=!running&&String(state?.status).startsWith("⏳")?"⏹ البحث متوقف":state?.status;
- const html=`<details class="card" id="ms" ${view.ms===c?"open":""}><summary>🔍 بحث تقارير بالإيميل${found.length?` (${found.length})`:""}</summary>
+ const card=(f,i)=>`<div class="card"><b>C-${esc(f.no)}</b> <span class="muted">تقرير ${esc(f.age)} ${f.age==="28"?"يوم":"أيام"} · ${esc(f.file)}</span>`
+  +(waiting(f.id)?`<p class="muted">⏳ قيد الإضافة (خلال 5 دقايق)</p>`:`<label>تاريخ الصب</label><input id="fd${i}" type="date" value="${esc(f.pour)}">
+  ${f.warn?`<p class="muted">${esc(f.warn)}</p>`:""}<label>المشروع / العمارة</label><input id="fs${i}" value="${esc(f.site)}">
+  <label>مكان الصب</label><input id="fp${i}">
+  <label>عدد العينات</label><input id="fn${i}" inputmode="numeric" value="${esc(f.samples||"")}">
+  <label>سعر العينة</label><input id="fr${i}" inputmode="decimal"><br><br><button id="fok${i}">✅ إضافة</button><br><br><button class="warn" id="fno${i}">❌ مش إله</button>`)+`</div>`;
+ const html=`<details class="card" id="ms" ${view.ms===c?"open":""}><summary>🔍 بحث تقارير بالإيميل${found.some(f=>!isUp(f))?` (${found.filter(f=>!isUp(f)).length})`:""}</summary>
  <label>اسم طالب الفحص (مثل ما هو بالتقرير)</label><input id="msName" value="${esc(state?.name||info.name)}">
  <label>اسم العمارة (اختياري)</label><input id="msSite" value="${esc(state?.site||"")}">
  <label>من تاريخ</label><input id="msFrom" type="date" value="${esc(state?.from||plus(today(),-90))}"><br><br><button id="msGo">ابحث</button>
  ${running?`<br><br><button class="warn" id="msStop">⏹ إيقاف البحث</button>`:""}
  ${state?`<p class="muted">${esc(status)}</p><button class="alt" id="msRefresh">🔄 تحديث النتائج</button>`:""}`
- +found.map((f,i)=>`<div class="card"><b>C-${esc(f.no)}</b> <span class="muted">تقرير ${esc(f.age)} ${f.age==="28"?"يوم":"أيام"} · ${esc(f.file)}</span>`
-  +(waiting(f.id)?`<p class="muted">⏳ قيد الإضافة (خلال 5 دقايق)</p>`:`<label>تاريخ الصب</label><input id="fd${i}" type="date" value="${esc(f.pour)}">
-  <label>المشروع / العمارة</label><input id="fs${i}" value="${esc(f.site)}">
-  <label>مكان الصب</label><input id="fp${i}">
-  <label>عدد العينات</label><input id="fn${i}" inputmode="numeric" value="${esc(f.samples||"")}">
-  <label>سعر العينة</label><input id="fr${i}" inputmode="decimal"><br><br><button id="fok${i}">✅ إضافة</button><br><br><button class="warn" id="fno${i}">❌ مش إله</button>`)+`</div>`).join("")+`</details>`;
+ +found.map((f,i)=>isUp(f)?"":card(f,i)).join("")+`</details>`;
+ const upHtml=`<details class="card" id="up" ${view.up===c?"open":""}><summary>📤 رفع تقارير من التلفون${found.some(isUp)?` (${found.filter(isUp).length})`:""}</summary>
+ <p class="muted">اختار ملف أو عدة ملفات. التقرير بنقرا، وإذا ما إله صبة بتحط السعر وبتنعمل.</p>
+ <label class="up">📂 اختيار الملفات<input type="file" id="upFiles" accept="application/pdf,.pdf" multiple></label>
+ ${reading?`<p class="muted">⏳ ${reading} ملف قيد القراءة (خلال 5 دقايق)</p>`:""}${note?`<p class="muted" style="white-space:pre-line">${esc(note)}</p>`:""}
+ <button class="alt" id="upRefresh">🔄 تحديث</button>`
+ +found.map((f,i)=>isUp(f)?card(f,i):"").join("")+`</details>`;
  const bind=()=>{
+  const u=document.getElementById("up");u.ontoggle=()=>{view.up=u.open?c:null};
+  on("upRefresh",async()=>{view.up=c;await customer()});
+  document.getElementById("upFiles").onchange=async e=>{
+   const files=[...e.target.files];if(!files.length)return;e.target.disabled=true;
+   try{const ok=await sendReports(c,state?.name||info.name,files);view.up=c;await customer();say(`انرفع ${ok} من ${files.length}، بنقرا هلأ`)}catch(err){fail(err)}
+  };
   const d=document.getElementById("ms");d.ontoggle=()=>{view.ms=d.open?c:null};
   on("msRefresh",async()=>{view.ms=c;await customer()});
   on("msStop",async()=>{
@@ -632,13 +612,16 @@ async function mailSearch(c,info){
     if(!pour||!site)return say("اكتب تاريخ الصب واسم المشروع");
     if(!(Number.isInteger(count)&&count>0))return say("عدد العينات غير صحيح");
     if(!(price>=0))return say("السعر غير صحيح");
-    await setDoc(jobRef("add_"+f.id),{type:"add",c,found:f.id,key:f.key,no:f.no,letter:f.letter||"",ms:f.ms,pour,site,place:val("fp"+i),count,price});
-    view.ms=c;await customer();
+    await setDoc((isUp(f)?upJob:jobRef)("add_"+f.id),{type:"add",c,found:f.id,key:f.key,no:f.no,letter:f.letter||"",ms:f.ms,pour,site,place:val("fp"+i),count,price});
+    if(isUp(f))view.up=c;else view.ms=c;await customer();
    });
-   on("fno"+i,async()=>{await deleteDoc(doc(db,"private","_found","items",f.id));view.ms=c;await customer()});
+   on("fno"+i,async()=>{
+    if(isUp(f)){const [,uid,parts]=f.key.split("|");for(let n=0;n<Number(parts);n++)await deleteDoc(inbox(uid,n));view.up=c}else view.ms=c;
+    await deleteDoc(doc(db,"private","_found","items",f.id));await customer();
+   });
   });
  };
- return {html,bind};
+ return {html:upHtml+html,bind};
 }
 
 async function intake(c,x,info){
@@ -750,7 +733,7 @@ async function home(){
  const stamp=t=>new Date(t).toLocaleDateString("en-CA")+" · الساعة "+new Date(t).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
  const nameOf=id=>cs.find(c=>c.id===id)?.name||id;
  const visitsCard=`<details class="card" id="visits"${fresh?' style="background:#fdf0c8"':""}><summary>👀 زيارات الزباين${fresh?` (🔔 ${fresh} جديدة)`:""}</summary>`+(visits.length?visits.map(v=>`<details class="card"><summary>${v.times[0]>seen?"🔔 ":""}${esc(nameOf(v.id))} — ${v.times.length===1?"مرة":v.times.length===2?"مرتين":v.times.length+" مرات"}<div class="muted">آخر زيارة: ${stamp(v.times[0])}</div></summary>${v.times.map(t=>`<div class="muted">${stamp(t)}</div>`).join("")}</details>`).join(""):`<p class="muted">لا يوجد زيارات بعد.</p>`)+`</details>`;
- el.innerHTML=head("الزبائن","خروج")+`<button class="alt" id="bulk">📤 رفع عدة تقارير</button>`+visitsCard+(waiting?`<button class="warn" id="review" style="background:#fdf0c8">🔔 ${waiting} إدخال جديد بانتظار موافقتك</button><br><br>`:"")+`<details class="card"><summary>+ إضافة زبون</summary>
+ el.innerHTML=head("الزبائن","خروج")+visitsCard+(waiting?`<button class="warn" id="review" style="background:#fdf0c8">🔔 ${waiting} إدخال جديد بانتظار موافقتك</button><br><br>`:"")+`<details class="card"><summary>+ إضافة زبون</summary>
  <label>الرقم المرجعي (أحرف إنجليزية وأرقام، مثل C001)</label><input id="ref" autocapitalize="characters">
  <label>اسم الزبون</label><input id="name">
  <label>كلمة سر الزبون (8 خانات على الأقل)</label><input id="pw" autocomplete="off"><br><br><button id="add">حفظ الزبون</button></details>
@@ -784,7 +767,7 @@ async function home(){
  };
  document.getElementById("visits").addEventListener("toggle",e=>{if(e.target.open&&visits.length){try{localStorage.setItem("visitsSeen",visits[0].times[0])}catch(err){}}});
  on("back",()=>signOut(auth));
- on("bulk",bulk);on("debts",debts);
+ on("debts",debts);
  on("review",review);
  on("esave",async()=>{
   const name=val("ename"),pw=val("epw");
