@@ -684,7 +684,7 @@ function intakePages(name,x,o){
   ].forEach(([a,b],i)=>{const py=400+i*46;field(a[0],a[1],R,py,540);field(b[0],b[1],R-570,py,550)});
   // الجدول
   const cols=[["رقم","العينة",80],["رقم","الإرسالية",105],["رقم","المكعب",95],["أبعاد المكعب","(سم)",150],["العمر","(يوم)",110],["الوزن","(غم)",100],["حمل الانهيار","(كيلو نيوتن)",150],["التهدل","(سم)",100],["درجة","الحرارة (°)",110],["وقت أخذ","العينة (دقيقة)",120]];
-  const top=755,hh=85,rh=o.sig?36:42,rows=Math.min(PER,total-start),bottom=top+hh+rows*rh;
+  const top=755,hh=85,rh=o.sig?36:42,rows=PER,bottom=top+hh+rows*rh;
   g.lineWidth=2;g.strokeRect(L,top,R-L,bottom-top);
   let cx=R;cols.forEach(([a,b,w],i)=>{text(a,cx-w/2,top+34,w-8,{bold:true,size:20,align:"center"});text(b,cx-w/2,top+66,w-8,{bold:true,size:18,align:"center"});cx-=w;if(i<cols.length-1)line(cx,top,cx,bottom)});
   line(L,top+hh,R,top+hh,2);
@@ -693,24 +693,31 @@ function intakePages(name,x,o){
    // خانة رقم العينة تضم المكعبين
    line(L,y+rh,i%2?R:R-80,y+rh);
    const put=(value,right,w)=>text(value,right-w/2,y+rh-13,w-8,{align:"center"});
+   // الجدول كامل مثل الورقة: رقم العينة مطبوع، وباقي الصفوف الزايدة فاضية
    if(i%2===0)put(sample,R,80);
+   if(i>=total)continue;
    put(deliv[sample-1]||"",R-80,105);put(i+1,R-185,95);put(i%2?28:7,R-430,110);
   }
   let y=bottom+48;
   const dots=(label,value,right,width)=>field(label,value,right,y,width);
   text("ملاحظات على ظروف مراقبة الانتاج:",R,y,420,{bold:true});g.setLineDash([2,5]);line(L,y+8,R-390,y+8);g.setLineDash([]);text(o.notes,(L+R-390)/2,y,R-L-400,{align:"center"});y+=46;
   dots("تم كسر ٧ أيام بواسطة",o.by7,R,540);dots("تم كسر ٢٨ يوم بواسطة",o.by28,R-570,550);y+=50;
-  text("مطابقة عدد العينات للمواصفات:",R,y,360,{bold:true});
-  const box=(px,label,checked)=>{g.lineWidth=2;g.strokeRect(px,y-24,28,28);if(checked){line(px+4,y-12,px+12,y-2,3);line(px+12,y-2,px+26,y-22,3)}text(label,px-10,y,160)};
-  box(R-380,"مطابق",o.match==="مطابق");box(R-530,"غير مطابق",o.match==="غير مطابق");y+=54;
-  dots("توقيع المدقق","",R,540);dots("توقيع مستلم العينات","",R-570,550);
+  // سطر واحد مثل الورقة، بخط أصغر عشان يوسع التوقيعين
+  const small=(t,px,bold)=>{text(t,px,y,420,{bold,size:20});return px-g.measureText(t).width};
+  const dotted=(from,to)=>{g.strokeStyle="#000";g.setLineDash([2,5]);line(to,y+8,from,y+8);g.setLineDash([])};
+  const box=(px,label,checked)=>{g.lineWidth=2;g.strokeStyle="#000";g.strokeRect(px-24,y-20,24,24);if(checked){line(px-20,y-9,px-13,y-1,3);line(px-13,y-1,px-2,y-18,3)}return small(label,px-32)};
+  let bx=small("مطابقة عدد العينات للمواصفات:",R,true)-12;
+  bx=box(bx,"مطابق",o.match==="مطابق")-18;bx=box(bx,"غير مطابق",o.match==="غير مطابق")-12;
+  bx=small("/",bx)-12;
+  bx=small("توقيع المدقق:",bx,true)-6;const half=bx-(bx-L)*.34;dotted(bx,half);
+  bx=small("توقيع مستلم العينات:",half-8,true)-6;dotted(bx,L);y+=54;
   if(o.sig){
    text("توقيع المقاول / المهندس:",R,y+36,330,{bold:true});text(o.signer,R,y+72,330);
    inkDraw(g,o.sig,R-600,y+10,0.34);
    text("وقّع بتاريخ "+new Date(o.sigAt).toLocaleString("en-GB"),R-620,y+38,R-620-L,{size:19});text("على: "+o.sigFor,R-620,y+70,R-620-L,{size:19});
   }
   // التذييل
-  line(L,1575,R,1575,3);
+  g.strokeStyle="#000";line(L,1575,R,1575,3);
   text("نابلس - حوارة - شارع كلية ابن سينا - .Nablus - Howwarah - Ibn Sina College Str",W/2,1612,1100,{align:"center",size:22});
   text("خلوي \u2066059 9295295\u2069   احمد ابوحجله \u20660598 979990\u2069",W/2,1646,1100,{align:"center",size:22});
   text("رام الله - شارع الارسال - .Ramallah - Alersal Str",W/2,1680,1100,{align:"center",size:22});
