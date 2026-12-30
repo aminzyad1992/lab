@@ -97,23 +97,89 @@ async function shrinkPdf(data){
 }
 async function uploadPdf(c,x,slot,file){
  if(!file)return;
+ const done=await storePdf(c,x,slot,file);
+ await customer();say(done);
+}
+// يحفظ الملف على الصبة. يرمي خطأ إذا الملف غير مقبول
+async function storePdf(c,x,slot,file,extra={}){
  let data=new Uint8Array(await file.arrayBuffer());
- if(String.fromCharCode(...data.slice(0,4))!=="%PDF")return say("الملف ليس PDF");
+ if(String.fromCharCode(...data.slice(0,4))!=="%PDF")throw new Error("الملف ليس PDF");
  let shrunk="";
  if(data.length>MAX){
-  if(data.length>40*1024*1024)return say("الملف أكبر من 40 ميجا، امسحه بدقة أقل");
+  if(data.length>40*1024*1024)throw new Error("الملف أكبر من 40 ميجا، امسحه بدقة أقل");
   const mb=n=>(n/1048576).toFixed(1),before=data.length;
   data=await shrinkPdf(data);
-  if(!data)return say("ما قدرنا نصغّره لأقل من 5 ميجا، امسحه بدقة أقل");
+  if(!data)throw new Error("ما قدرنا نصغّره لأقل من 5 ميجا، امسحه بدقة أقل");
   shrunk=` (صغّرناه من ${mb(before)} لـ ${mb(data.length)} ميجا، افتحه وتأكد إنه واضح)`;
  }
  say("جاري رفع التقرير... لا تغلق الصفحة");
  const f={key:slot+"-"+Date.now(),parts:Math.ceil(data.length/PART)};
  for(let i=0;i<f.parts;i++)await setDoc(doc(db,...partPath(c,x.id,f,i)),{data:Bytes.fromUint8Array(data.slice(i*PART,(i+1)*PART))});
- await setDoc(doc(db,"customers",c,"casts",x.id),{[slot]:f},{merge:true});
+ await setDoc(doc(db,"customers",c,"casts",x.id),{[slot]:f,...extra},{merge:true});
  await removePdf(c,x.id,x[slot]);
  await changed(c,"casts",x.id);
- await customer();say("تم رفع التقرير"+shrunk);
+ return "تم رفع التقرير"+shrunk;
+}
+// رفع عدة تقارير مرة واحدة: رقم التقرير من اسم الملف يحدد الصبة
+const digits=v=>(String(v||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).match(/\d+/)||[""])[0];
+function fileNo(name){
+ const m=name.match(/C\s*[-–_ ]\s*(\d+)(?:\s*[-–_ ]\s*([AB])(?![a-z]))?/i)||name.match(/^\s*(\d{3,6})(?:\s*[-–_ ]?\s*([AB]))?\s*(?:\(\d+\))?\.pdf$/i);
+ return m?{no:m[1],age:(m[2]||"").toUpperCase()}:{no:"",age:""};
+}
+function slotFor(x,r){
+ if(x.type!==FRESH)return "f7";
+ if(r.age)return r.age==="B"?"f28":"f7";
+ const a=r.no&&digits(x.r7)===r.no,b=r.no&&digits(x.r28)===r.no;
+ if(a!==b)return b?"f28":"f7";
+ return plus(x.date,28)<=new Date().toLocaleDateString("en-CA")?"f28":"f7";
+}
+async function bulk(){
+ el.innerHTML=head("رفع عدة تقارير","رجوع")+`<div class="card"><p>اختار كل ملفات التقارير مرة واحدة. التطبيق بقرأ رقم التقرير من اسم الملف (مثل C-7566-B) وبوزعهم على الصبات.</p>
+ <label class="up">📂 اختيار الملفات<input type="file" id="files" accept="application/pdf,.pdf" multiple></label></div><div id="plan"></div>`;
+ on("back",()=>home());
+ const by=id=>document.getElementById(id);
+ by("files").onchange=async()=>{
+  const files=[...by("files").files];if(!files.length)return;
+  by("plan").innerHTML=`<p class="muted">جاري البحث عن الصبات...</p>`;
+  try{
+   const all=[];
+   for(const c of (await list("customers")).sort((a,b)=>a.id.localeCompare(b.id)))
+    for(const x of (await list("customers",c.id,"casts")).sort((a,b)=>b.date.localeCompare(a.date)))all.push({c:c.id,name:c.name,x});
+   const label=a=>`${a.name} · ${a.x.site} · ${a.x.date}${a.x.place?" · "+a.x.place:""}`;
+   const rows=files.map(file=>{const r=fileNo(file.name);return{file,r,hits:r.no?all.filter(a=>digits(a.x.r7)===r.no||digits(a.x.r28)===r.no):[]}});
+   by("plan").innerHTML=rows.map((w,i)=>{
+    const one=w.hits.length===1,choices=w.hits.length?w.hits:all;
+    const why=w.hits.length>1?"⚠️ الرقم على أكثر من صبة، اختار:":w.r.no?"⚠️ ما لقيت صبة عليها هاد الرقم، اختار:":"⚠️ ما في رقم تقرير باسم الملف، اختار:";
+    return `<div class="card"><b dir="ltr">${esc(w.file.name)}</b>`+(one?`<div>${esc(label(w.hits[0]))}</div>`:`<div class="muted">${why}</div><select data-row="${i}"><option value="">— تخطي —</option>${choices.map(a=>`<option value="${all.indexOf(a)}">${esc(label(a))}</option>`).join("")}</select>`)+`<div class="muted" id="st${i}"></div></div>`;
+   }).join("")+`<button id="doUp">✔️ ارفع</button>`;
+   const target=i=>{const w=rows[i];if(w.hits.length===1)return w.hits[0];const v=el.querySelector(`[data-row="${i}"]`).value;return v===""?null:all[v]};
+   const name=k=>k==="f7"?"7 أيام":"28 يوم";
+   // يبين قبل الرفع وين رايح كل ملف
+   const preview=()=>{const taken=new Set();rows.forEach((w,i)=>{
+    const a=target(i),st=by("st"+i);w.go=null;if(w.done)return;
+    if(!a){st.textContent="ما رح يترفع";return}
+    const slot=slotFor(a.x,w.r),key=a.c+"/"+a.x.id+"/"+slot,what=a.x.type===FRESH?"تقرير "+name(slot):"تقرير الفحص";
+    if(a.x[slot])st.textContent=`⏭️ ${what} موجود من قبل، رح يتخطاه`;
+    else if(taken.has(key))st.textContent=`⏭️ في ملف ثاني لنفس ${what}، رح يتخطاه`;
+    else{taken.add(key);w.go={a,slot};st.textContent="✅ رح يترفع: "+what}
+   })};
+   el.querySelectorAll("[data-row]").forEach(s=>s.onchange=preview);preview();
+   on("doUp",async()=>{
+    preview();const todo=rows.map((w,i)=>[w,i]).filter(([w])=>w.go);
+    if(!todo.length)return say("ما في ملفات جاهزة للرفع");
+    by("back").disabled=by("files").disabled=true;el.querySelectorAll("[data-row]").forEach(s=>s.disabled=true);
+    let ok=0;
+    for(const [w,i] of todo){
+     const {a,slot}=w.go,st=by("st"+i),field=slot==="f7"?"r7":"r28";st.textContent="⏳ جاري الرفع...";
+     const extra=w.r.no&&!a.x[field]?{[field]:"C-"+w.r.no}:{};
+     try{await storePdf(a.c,a.x,slot,w.file,extra);Object.assign(a.x,extra,{[slot]:true});w.done=true;ok++;st.textContent="✅ انرفع على "+(a.x.type===FRESH?"تقرير "+name(slot):"تقرير الفحص")}
+     catch(e){console.error(e);st.textContent="❌ ما انرفع: "+(e.code||e.message)}
+    }
+    by("back").disabled=by("files").disabled=false;el.querySelectorAll("[data-row]").forEach(s=>s.disabled=false);
+    say(`انرفع ${ok} من ${todo.length}`);
+   });
+  }catch(e){by("plan").innerHTML="";fail(e)}
+ };
 }
 async function pdfParts(c,cast,f){
  const parts=[];
@@ -684,7 +750,7 @@ async function home(){
  const stamp=t=>new Date(t).toLocaleDateString("en-CA")+" · الساعة "+new Date(t).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
  const nameOf=id=>cs.find(c=>c.id===id)?.name||id;
  const visitsCard=`<details class="card" id="visits"${fresh?' style="background:#fdf0c8"':""}><summary>👀 زيارات الزباين${fresh?` (🔔 ${fresh} جديدة)`:""}</summary>`+(visits.length?visits.map(v=>`<details class="card"><summary>${v.times[0]>seen?"🔔 ":""}${esc(nameOf(v.id))} — ${v.times.length===1?"مرة":v.times.length===2?"مرتين":v.times.length+" مرات"}<div class="muted">آخر زيارة: ${stamp(v.times[0])}</div></summary>${v.times.map(t=>`<div class="muted">${stamp(t)}</div>`).join("")}</details>`).join(""):`<p class="muted">لا يوجد زيارات بعد.</p>`)+`</details>`;
- el.innerHTML=head("الزبائن","خروج")+visitsCard+(waiting?`<button class="warn" id="review" style="background:#fdf0c8">🔔 ${waiting} إدخال جديد بانتظار موافقتك</button><br><br>`:"")+`<details class="card"><summary>+ إضافة زبون</summary>
+ el.innerHTML=head("الزبائن","خروج")+`<button class="alt" id="bulk">📤 رفع عدة تقارير</button>`+visitsCard+(waiting?`<button class="warn" id="review" style="background:#fdf0c8">🔔 ${waiting} إدخال جديد بانتظار موافقتك</button><br><br>`:"")+`<details class="card"><summary>+ إضافة زبون</summary>
  <label>الرقم المرجعي (أحرف إنجليزية وأرقام، مثل C001)</label><input id="ref" autocapitalize="characters">
  <label>اسم الزبون</label><input id="name">
  <label>كلمة سر الزبون (8 خانات على الأقل)</label><input id="pw" autocomplete="off"><br><br><button id="add">حفظ الزبون</button></details>
@@ -718,7 +784,7 @@ async function home(){
  };
  document.getElementById("visits").addEventListener("toggle",e=>{if(e.target.open&&visits.length){try{localStorage.setItem("visitsSeen",visits[0].times[0])}catch(err){}}});
  on("back",()=>signOut(auth));
- on("debts",debts);
+ on("bulk",bulk);on("debts",debts);
  on("review",review);
  on("esave",async()=>{
   const name=val("ename"),pw=val("epw");
