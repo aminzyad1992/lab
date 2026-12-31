@@ -32,10 +32,6 @@ details.cast{padding:0 12px;margin:6px 0}
 details.cast summary{color:#232a2c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 details.cast[open]{padding-bottom:12px}
 .warn{background:#fff;color:#a23;border:1px solid #a23}
-#tour{position:fixed;inset:0;z-index:50;touch-action:none}
-#tourHole{position:fixed;border:3px solid #ffd24a;border-radius:12px;box-shadow:0 0 0 200vmax rgba(0,0,0,.65);pointer-events:none}
-#tourBox{position:fixed;left:12px;right:12px;max-width:488px;margin:auto;background:#fff;border-radius:14px;padding:14px;box-shadow:0 4px 20px rgba(0,0,0,.3)}
-#tourBox b{color:#1d7a4f;font-size:17px}#tourBox p{margin:6px 0 10px;line-height:1.6}
 </style>
 </head>
 <body>
@@ -812,74 +808,6 @@ async function home(){
  el.querySelectorAll("[data-c]").forEach(b=>b.onclick=()=>{view={c:b.dataset.c,site:null};customer().catch(fail)});
 }
 
-// شرح صفحة الزبون: يظهر لحاله أول مرة، وبعدها من زر «شرح الصفحة»
-const tourSeen=new Set();
-function endTour(){const t=document.getElementById("tour");if(t){t.close();t.remove()}}
-function tour(c){
- endTour();
- tourSeen.add(c);
- try{localStorage.setItem("tour_"+c,"1")}catch(e){}
- const q=s=>el.querySelector(s);
- const withLabel=id=>{const x=q(id);return x?[x.previousElementSibling,x]:[]};
- const section=id=>{const h=q(id);return h?[h,h.nextElementSibling]:[]};
- // نفتح أول صبة فيها تقرير عشان نأشّر على زر التقرير، ونرجعها مثل ما كانت
- const cast=q("details.cast [data-pdf]")?.closest("details");
- const wasOpen=cast?.open, oldOpen=view.open;
- const steps=[
-  [()=>[],"أهلاً وسهلاً 👋","هاي صفحتك في المختبر. رح نشرحلك كل زر وكل قسم. اضغط «التالي»."],
-  [()=>[q("#news")],"🔔 التقارير الجديدة","هون بتطلعلك التقارير اللي وصلت جديد. اضغط «فتح التقرير» لتشوفه، و«تمام، شفتهم» لتخفي التنبيه."],
-  [()=>[q("#app > a.pdf")],"💬 تواصل مع المختبر","بيفتحلك واتساب لتبعت رسالة للمختبر مباشرة."],
-  [()=>withLabel("#ftype"),"نوع الفحص","اختار نوع فحص معين لتشوف فحوصاته لحالها."],
-  [()=>withLabel("#site"),"الورشة","إذا عندك أكتر من ورشة، اختار وحدة لتشوف صباتها وحسابها لحالها."],
-  [()=>[q(".card.total")],"💰 الحساب","المبلغ: مجموع المطلوب. الدفعات: اللي دفعته. المتبقي: اللي ضل عليك."],
-  [()=>[q("#bfile")||q("#bhint")],"📁 ملف العمارة","بيجمع كل تقارير العمارة بملف PDF واحد. إذا عندك أكتر من ورشة، اختار الورشة أولاً."],
-  [()=>[q("#statement")],"🧾 كشف الحساب","بيعمل ملف PDF فيه الصبات والدفعات والمتبقي. اضغط الزر، وبعدين اضغط الرابط الأخضر اللي بيطلع."],
-  [()=>section("#hc"),"الصبات والفحوصات","كل سطر هو صبة أو فحص. اضغط على السطر لتشوف تفاصيله."],
-  [()=>[cast?.querySelector("[data-pdf]")],"📄 فتح التقرير","اضغط على زر التقرير، واستنى لحد ما يطلع الرابط الأخضر، وبعدين اضغطه ليفتح."],
-  [()=>section("#hp"),"الدفعات","هون كل دفعة دفعتها. وزر «سند قبض» بيعملك سند للدفعة بملف PDF."],
-  [()=>[q("#help")],"❓ شرح الصفحة","إذا نسيت إشي، اضغط هون بأي وقت وبنعيدلك الشرح."],
- ].filter((s,i)=>i===0||s[0]().some(Boolean));
- const t=document.createElement("dialog");t.id="tour";
- t.style.cssText="border:0;padding:0;margin:0;width:100%;height:100%;max-width:100%;max-height:100%;background:transparent;overflow:hidden";
- t.innerHTML=`<div id="tourHole"></div><div id="tourBox"><b></b><p></p><div class="row"><button id="tourNext"></button><button class="alt" id="tourPrev">السابق</button><button class="del" id="tourSkip" style="min-height:46px">تخطي</button></div><div class="muted" id="tourCount" style="text-align:center;margin-top:6px"></div></div>`;
- document.body.appendChild(t);t.showModal();
- const by=id=>t.querySelector("#"+id);
- let i=0;
- const place=()=>{
-  const [get]=steps[i],found=get().filter(Boolean),box=by("tourBox"),hole=by("tourHole");
-  let r={top:innerHeight/2,bottom:innerHeight/2,left:innerWidth/2,right:innerWidth/2};
-  if(found.length){
-   found[0].scrollIntoView({block:"start",behavior:"instant"});
-   const rects=()=>found.map(x=>x.getBoundingClientRect());
-   const span=()=>{const a=rects();return {top:Math.min(...a.map(x=>x.top)),bottom:Math.max(...a.map(x=>x.bottom)),left:Math.min(...a.map(x=>x.left)),right:Math.max(...a.map(x=>x.right))}};
-   r=span();
-   scrollBy({top:r.top-90,behavior:"instant"});r=span();
-  }
-  Object.assign(hole.style,found.length?{top:r.top-6+"px",left:r.left-6+"px",width:r.right-r.left+12+"px",height:r.bottom-r.top+12+"px",borderColor:"#ffd24a"}:{top:r.top+"px",left:r.left+"px",width:"0px",height:"0px",borderColor:"transparent"});
-  const h=box.offsetHeight;
-  let top=found.length?r.bottom+18:(innerHeight-h)/2;
-  if(top+h>innerHeight-10)top=found.length&&r.top-h-18>10?r.top-h-18:innerHeight-h-10;
-  box.style.top=top+"px";
- };
- const show=()=>{
-  const [,title,text]=steps[i];
-  if(cast)cast.open=title.startsWith("📄")?true:wasOpen;
-  t.querySelector("b").textContent=title;t.querySelector("p").textContent=text;
-  by("tourNext").textContent=i===steps.length-1?"✔️ فهمت":"التالي";
-  by("tourPrev").style.display=i?"":"none";
-  by("tourSkip").style.display=i===steps.length-1?"none":"";
-  by("tourCount").textContent=`${i+1} من ${steps.length}`;
-  place();
- };
- const done=()=>{if(cast)cast.open=wasOpen;view.open=oldOpen;removeEventListener("resize",place);endTour();scrollTo(0,0)};
- by("tourNext").onclick=()=>{if(i===steps.length-1)return done();i++;show()};
- by("tourPrev").onclick=()=>{i--;show()};
- by("tourSkip").onclick=done;
- t.oncancel=e=>{e.preventDefault();done()};
- addEventListener("resize",place);
- show();
-}
-
 async function customer(){
  const c=view.c;
  const info=(await getDoc(doc(db,"customers",c))).data();
@@ -901,7 +829,6 @@ async function customer(){
  const due=sum(C,amount),paid=sum(P,x=>x.amount);
  const del=(k,id)=>isAdmin?`<button class="del" data-del="${k}" data-id="${esc(id)}">حذف</button>`:"";
  let h=head(esc(info.name),isAdmin?"رجوع":"خروج")+`<div class="muted">${esc(c)}</div>`;
- if(!isAdmin)h+=`<button class="alt" id="help">❓ شرح الصفحة</button>`;
  if(isAdmin)h+=`<button class="${info.blocked?"":"warn"}" id="block">${info.blocked?"✅ إعادة تفعيل دخول الزبون":"⛔ إيقاف دخول الزبون"}</button>`;
  if(isAdmin)h+=(info.phone?`<a class="pdf" href="${esc(waLink(c,info))}" target="_blank" rel="noopener">📱 رسالة واتساب: التقرير جاهز</a>`:"")
   +`<details class="card"><summary>${info.phone?"تعديل رقم الواتساب":"+ إضافة رقم واتساب الزبون"}</summary><label>رقم الجوال (مثل 0599123456 أو 972599123456)</label><input id="phone" type="tel" value="${esc(info.phone||"")}"><br><br><button id="savePhone">حفظ الرقم</button></details>`;
@@ -933,7 +860,7 @@ async function customer(){
  if(sites.length>1)h+=`<label>الورشة</label><select id="site"><option value="">كل الورشات</option>${sites.map(s=>`<option value="${esc(s)}" ${s===view.site?"selected":""}>${codeOf(s)?esc(codeOf(s))+" · ":""}${esc(s)}</option>`).join("")}</select>`;
  h+=`<div class="card total"><div class="row"><span>المبلغ</span><b>${money(due)}</b></div><div class="row"><span>الدفعات</span><b>${money(paid)}</b></div><div class="row"><span>المتبقي</span><b style="font-size:20px">${money(due-paid)}</b></div></div>`;
  const reportsIn=shown.some(x=>x.f7||x.f28);
- if(reportsIn)h+=view.site!==null?`<button id="bfile">📁 ملف العمارة: كل التقارير (PDF)</button><br><br>`:`<p class="muted" id="bhint">📁 لتنزيل كل تقارير عمارة بملف واحد، اختر الورشة.</p>`;
+ if(reportsIn)h+=view.site!==null?`<button id="bfile">📁 ملف العمارة: كل التقارير (PDF)</button><br><br>`:`<p class="muted">📁 لتنزيل كل تقارير عمارة بملف واحد، اختر الورشة.</p>`;
  if(isAdmin){
   const siteField=id=>`<label>العمارة / الورشة</label><input id="${id}" list="sl" value="${esc(view.site||"")}">`;
   const ed=casts.find(x=>x.id===view.edit),v=k=>esc(ed?ed[k]||"":"");
@@ -959,11 +886,11 @@ async function customer(){
   <label>رقم الشيك / تفاصيل</label><input id="pn"><br><br><button id="addPay">حفظ الدفعة</button></details>`;
  }
  h+=`<button class="alt" id="statement">🧾 كشف حساب PDF</button><div id="stfile"></div>`;
- h+=`<h2 id="hc">الصبات والفحوصات</h2>`+(view.type&&shown.length?`<div class="muted">مجموع هذا الفحص: ${money(sum(shown,amount))}</div>`:"")+(shown.length?shown.map(x=>`<details class="card cast" data-id="${esc(x.id)}" ${view.open===x.id?"open":""}><summary>${x.code?esc(x.code)+" · ":""}${esc(x.site)} · ${esc(x.date)}${x.place?" · "+esc(x.place):""}</summary>
+ h+=`<h2>الصبات والفحوصات</h2>`+(view.type&&shown.length?`<div class="muted">مجموع هذا الفحص: ${money(sum(shown,amount))}</div>`:"")+(shown.length?shown.map(x=>`<details class="card cast" data-id="${esc(x.id)}" ${view.open===x.id?"open":""}><summary>${x.code?esc(x.code)+" · ":""}${esc(x.site)} · ${esc(x.date)}${x.place?" · "+esc(x.place):""}</summary>
  <div>${esc(x.type)}</div>
  <div class="muted">${[x.lump?"مبلغ مقطوع "+money(x.lump):"",x.extra?`${esc(x.extraLabel)||"إضافة"} ${money(x.extra)}`:"",x.discount?"خصم "+money(x.discount):""].filter(Boolean).join(" · ")}</div>
  <div class="row"><span>المبلغ</span><b>${money(amount(x))}</b></div>${reports(x)}${isAdmin&&x.type===FRESH?`<button class="alt" data-form="${esc(x.id)}">📋 طلب الإدخال</button> `:""}${isAdmin?`<button class="alt" data-edit="${esc(x.id)}">✏️ تعديل</button> `:""}${del("casts",x.id)}</details>`).join(""):`<p class="muted">لا يوجد.</p>`);
- h+=`<h2 id="hp">الدفعات</h2>`+(P.length?P.map(x=>`<div class="card"><div class="row"><b>${esc(x.method)}</b><b>${money(x.amount)}</b></div><div class="muted">${esc(x.date)} · ${x.code?esc(x.code)+" · ":""}${esc(x.site)} ${esc(x.note)}</div><button class="alt" data-receipt="${esc(x.id)}">🧾 سند قبض PDF</button><div></div>${del("payments",x.id)}</div>`).join(""):`<p class="muted">لا يوجد.</p>`);
+ h+=`<h2>الدفعات</h2>`+(P.length?P.map(x=>`<div class="card"><div class="row"><b>${esc(x.method)}</b><b>${money(x.amount)}</b></div><div class="muted">${esc(x.date)} · ${x.code?esc(x.code)+" · ":""}${esc(x.site)} ${esc(x.note)}</div><button class="alt" data-receipt="${esc(x.id)}">🧾 سند قبض PDF</button><div></div>${del("payments",x.id)}</div>`).join(""):`<p class="muted">لا يوجد.</p>`);
  el.innerHTML=h;
  if(ms)ms.bind();
  on("back",async()=>isAdmin?home():signOut(auth));
@@ -1037,11 +964,6 @@ async function customer(){
    await changed(c,b.dataset.del,b.dataset.id);
    await customer()}catch(e){fail(e)}
  });
- if(!isAdmin){
-  on("help",()=>tour(c));
-  let seen=tourSeen.has(c);try{seen=seen||!!localStorage.getItem("tour_"+c)}catch(e){}
-  if(!seen)tour(c);
- }
 }
 
 // زيارات الزبون: 3 مرات باليوم كحد أقصى، ويُحفظ آخر يوم زيارة فقط
@@ -1061,7 +983,7 @@ let visitor=null;
 document.addEventListener("visibilitychange",()=>{if(visitor&&document.visibilityState==="visible")logVisit(visitor)});
 
 onAuthStateChanged(auth,async user=>{
- visitor=null;endTour();
+ visitor=null;
  try{
   if(!user)return login();
   isAdmin=user.uid===ADMIN;
