@@ -209,6 +209,22 @@ function xlsx(sheets){
   ...sheets.map(([,rows],i)=>[`xl/worksheets/sheet${i+1}.xml`,`${top}<worksheet xmlns="${ns}spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0" rightToLeft="1"><pane ySplit="1" topLeftCell="A2" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15" defaultColWidth="16"/><sheetData>${rows.map((r,j)=>`<row r="${j+1}">${r.map((v,c)=>cell(v,j+1,c)).join("")}</row>`).join("")}</sheetData></worksheet>`])
  ]);
 }
+// تنبيهات للمدير: من فحص السكريبت كل ساعة، ومن آخر نسخة احتياطية على هذا الجهاز
+async function healthCard(){
+ const out=[];let h;
+ try{h=(await getDoc(doc(db,"private","_health","items","now"))).data()}catch(e){console.warn(e)}
+ if(h){
+  const hours=Math.floor((Date.now()-h.at)/3600000);
+  if(hours>=3)out.push(`🔴 السكريبت ما اشتغل من ${hours>=48?Math.floor(hours/24)+" يوم":hours+" ساعات"}: سحب التقارير والمزامنة ممكن يكونوا واقفين`);
+  else if(h.waiting>0)out.push(`🔴 ${h.waiting} إيميل تقارير واصل وما انسحب`);
+  if(h.mail>=90)out.push(`🔴 مساحة الإيميل مليانة ${h.mail}%، رح توقف التقارير الجديدة`);
+  if(h.files>=500)out.push(`🟠 بالتطبيق ${h.files} ملف تقرير، والمساحة المجانية بتسع حوالي 600`);
+  if(h.issues>0)out.push(`🟠 ${h.issues} تقرير من آخر أسبوع بده متابعة (ورقة «التقارير» بالجدول)`);
+ }
+ let last=0;try{last=Number(localStorage.getItem("lastBackup"))}catch(e){}
+ if(Date.now()-last>7*86400000)out.push("💾 ما أخذت نسخة احتياطية من أسبوع (زر «نسخة احتياطية» تحت)");
+ return out.length?`<div class="card" id="health" style="background:#fdf0c8">${out.map(t=>`<div>${t}</div>`).join("")}</div>`:"";
+}
 async function backup(){
  const Z=[["الرقم المرجعي","اسم الزبون","الحالة","المبلغ","الدفعات","المتبقي","الجوال"]];
  const S=[["رقم الزبون","اسم الزبون","اسم العمارة","كود العمارة","تاريخ الصب","مكان الصب","نوع الفحص","عدد العينات","سعر العينة","مبلغ مقطوع","سبب الإضافة","مبلغ الإضافة","الخصم","المبلغ","سعر المجهز","تقرير 7 / الوحيد","تقرير 28","ملف PDF 7 / الوحيد","ملف PDF 28"]];
@@ -739,8 +755,9 @@ async function home(){
  const fresh=visits.reduce((t,v)=>t+v.times.filter(x=>x>seen).length,0);
  const stamp=t=>new Date(t).toLocaleDateString("en-CA")+" · الساعة "+new Date(t).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
  const nameOf=id=>cs.find(c=>c.id===id)?.name||id;
+ const health=await healthCard();
  const visitsCard=`<details class="card" id="visits"${fresh?' style="background:#fdf0c8"':""}><summary>👀 زيارات الزباين${fresh?` (🔔 ${fresh} جديدة)`:""}</summary>`+(visits.length?visits.map(v=>`<details class="card"><summary>${v.times[0]>seen?"🔔 ":""}${esc(nameOf(v.id))} — ${v.times.length===1?"مرة":v.times.length===2?"مرتين":v.times.length+" مرات"}<div class="muted">آخر زيارة: ${stamp(v.times[0])}</div></summary>${v.times.map(t=>`<div class="muted">${stamp(t)}</div>`).join("")}</details>`).join(""):`<p class="muted">لا يوجد زيارات بعد.</p>`)+`</details>`;
- el.innerHTML=head("الزبائن","خروج")+visitsCard+(waiting?`<button class="warn" id="review" style="background:#fdf0c8">🔔 ${waiting} إدخال جديد بانتظار موافقتك</button><br><br>`:"")+`<details class="card"><summary>+ إضافة زبون</summary>
+ el.innerHTML=head("الزبائن","خروج")+health+visitsCard+(waiting?`<button class="warn" id="review" style="background:#fdf0c8">🔔 ${waiting} إدخال جديد بانتظار موافقتك</button><br><br>`:"")+`<details class="card"><summary>+ إضافة زبون</summary>
  <label>الرقم المرجعي (أحرف إنجليزية وأرقام، مثل C001)</label><input id="ref" autocapitalize="characters">
  <label>اسم الزبون</label><input id="name">
  <label>كلمة سر الزبون (8 خانات على الأقل)</label><input id="pw" autocomplete="off"><br><br><button id="add">حفظ الزبون</button></details>
@@ -792,6 +809,7 @@ async function home(){
   say("جاري تجهيز النسخة...");
   const url=URL.createObjectURL(await backup());
   document.getElementById("file").innerHTML=`<a class="pdf" href="${url}" download="نسخة المختبر ${today()}.xlsx">⬇️ اضغط هنا لتنزيل الملف</a>`;
+  document.querySelector("#file a").onclick=()=>{try{localStorage.setItem("lastBackup",String(Date.now()))}catch(e){}document.getElementById("health")?.querySelectorAll("div").forEach(d=>{if(d.textContent.startsWith("💾"))d.remove()})};
   say("النسخة جاهزة");
  });
  on("add",async()=>{
