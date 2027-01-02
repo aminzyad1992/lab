@@ -251,7 +251,7 @@ function calc(back){
  el.innerHTML=head("حاسبة الباطون","رجوع")+`<h2>الباطون</h2><p class="muted">العقدة، الجسور الساقطة، الأعمدة، القواعد... ضيف كل عنصر لحاله.</p>${group("add",CADD,"عنصر")}<button class="alt" id="cadd">+ عنصر</button>
  <h2>الفراغات (بتنطرح)</h2><p class="muted">الطوب واليوبوت والفتحات. الحديد ما بنطرحه.</p>${group("sub",CSUB,"فراغ")}<button class="alt" id="csub">+ فراغ (طوب / يوبوت / فتحة)</button>
  <label>زيادة احتياط % (اختياري)</label><input id="cwaste" inputmode="decimal" value="${esc(calcData.waste)}">
- <div class="card total" id="cres"></div><button class="warn" id="cclear">🧽 مسح الكل</button>`;
+ <br><br><button id="cgo">🧮 احسب</button><br><br><div class="card total" id="cres"></div><button class="warn" id="cclear">🧽 مسح الكل</button>`;
  const total=()=>{
   const sum=g=>calcData[g].reduce((t,r,i)=>{
    const n=r.n===undefined?1:num(r.n),v=partVolume(r.t,r)*(n>0?n:0);
@@ -269,8 +269,10 @@ function calc(back){
  el.querySelectorAll("[data-rm]").forEach(b=>b.onclick=()=>{calcData[b.dataset.rm].splice(b.dataset.i,1);calc(back)});
  on("cadd",()=>{calcData.add.push({t:"rect"});calc(back)});
  on("csub",()=>{calcData.sub.push({t:"block"});calc(back)});
+ on("cgo",async()=>{document.activeElement?.blur();total();document.getElementById("cres").scrollIntoView({behavior:"smooth",block:"center"})});
  on("cclear",()=>{calcData={add:[{t:"rect"}],sub:[],waste:""};calc(back)});
  on("back",back);
+ total();
 }
 const calcButton=`<button class="alt" id="calc">🧮 حاسبة الباطون</button><br><br>`;
 const calcBind=back=>on("calc",async()=>{calc(()=>back().catch(fail));scrollTo(0,0)});
