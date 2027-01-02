@@ -225,6 +225,55 @@ async function healthCard(){
  if(Date.now()-last>7*86400000)out.push("💾 ما أخذت نسخة احتياطية من أسبوع (زر «نسخة احتياطية» تحت)");
  return out.length?`<div class="card" id="health" style="background:#fdf0c8">${out.map(t=>`<div>${t}</div>`).join("")}</div>`:"";
 }
+// حاسبة الباطون: مجموع العناصر ناقص الفراغات. القيم تبقى لحين إغلاق الصفحة
+const CADD={rect:["مستطيل (طول × عرض × سماكة)",[["l","الطول (م)"],["w","العرض (م)"],["h","السماكة / الارتفاع (م)"]]],
+ area:["مساحة (م²) × سماكة",[["a","المساحة (م²)"],["h","السماكة (م)"]]],
+ round:["دائري (عمود / خازوق)",[["d","القطر (م)"],["h","الارتفاع (م)"]]]};
+const CSUB={block:["طوب",[["l","طول الطوبة (سم)"],["w","عرضها (سم)"],["h","ارتفاعها (سم)"]]],
+ ubox:["يوبوت مربع / مستطيل",[["l","الطول (سم)"],["w","العرض (سم)"],["h","الارتفاع (سم)"]]],
+ uround:["يوبوت دائري",[["d","القطر (سم)"],["h","الارتفاع (سم)"]]],
+ ball:["طابة كروية",[["d","القطر (سم)"]]],
+ open:["فتحة (درج / مصعد / منور)",[["l","الطول (م)"],["w","العرض (م)"],["h","سماكة العقدة (م)"]]]};
+let calcData={add:[{t:"rect"}],sub:[],waste:""};
+// حجم القطعة الواحدة بالمتر المكعب
+function partVolume(kind,r){
+ const n=k=>{const v=num(r[k]||"");return v>0?v:0},cm=["block","ubox","uround","ball"].includes(kind)?100:1;
+ if(kind==="area")return n("a")*n("h");
+ if(kind==="round"||kind==="uround")return Math.PI*(n("d")/cm)**2/4*(n("h")/cm);
+ if(kind==="ball")return Math.PI*(n("d")/cm)**3/6;
+ return n("l")*n("w")*n("h")/cm**3;
+}
+function calc(back){
+ const m3=v=>(Math.round(v*100)/100).toLocaleString("en-US")+" م³";
+ const group=(g,defs,title)=>calcData[g].map((r,i)=>`<div class="card"><label>${title} ${i+1}</label><select data-g="${g}" data-i="${i}" data-k="t">${Object.entries(defs).map(([k,[n]])=>`<option value="${k}"${k===r.t?" selected":""}>${n}</option>`).join("")}</select>`
+  +[...defs[r.t][1],["n","العدد"]].map(([k,l])=>`<label>${l}</label><input inputmode="decimal" data-g="${g}" data-i="${i}" data-k="${k}" value="${esc(r[k]??(k==="n"?"1":""))}">`).join("")
+  +`<div class="muted" data-sum="${g}${i}"></div><button class="warn" data-rm="${g}" data-i="${i}">🗑️ حذف</button></div>`).join("");
+ el.innerHTML=head("حاسبة الباطون","رجوع")+`<h2>الباطون</h2><p class="muted">العقدة، الجسور الساقطة، الأعمدة، القواعد... ضيف كل عنصر لحاله.</p>${group("add",CADD,"عنصر")}<button class="alt" id="cadd">+ عنصر</button>
+ <h2>الفراغات (بتنطرح)</h2><p class="muted">الطوب واليوبوت والفتحات. الحديد ما بنطرحه.</p>${group("sub",CSUB,"فراغ")}<button class="alt" id="csub">+ فراغ (طوب / يوبوت / فتحة)</button>
+ <label>زيادة احتياط % (اختياري)</label><input id="cwaste" inputmode="decimal" value="${esc(calcData.waste)}">
+ <div class="card total" id="cres"></div><button class="warn" id="cclear">🧽 مسح الكل</button>`;
+ const total=()=>{
+  const sum=g=>calcData[g].reduce((t,r,i)=>{
+   const n=r.n===undefined?1:num(r.n),v=partVolume(r.t,r)*(n>0?n:0);
+   el.querySelector(`[data-sum="${g}${i}"]`).textContent=v?"= "+m3(v):"";return t+v},0);
+  const a=sum("add"),b=sum("sub"),net=a-b,w=num(calcData.waste);
+  document.getElementById("cres").innerHTML=net<0?"⚠️ الفراغات أكبر من الباطون، راجع الأرقام (السنتيمتر والمتر)"
+   :`<div class="row"><span>الباطون</span><b>${m3(a)}</b></div><div class="row"><span>الفراغات</span><b>− ${m3(b)}</b></div><div class="row"><span>المطلوب</span><b style="font-size:22px">${m3(net)}</b></div>`
+   +(w>0?`<div class="row"><span>مع احتياط ${w}%</span><b>${m3(net*(1+w/100))}</b></div>`:"")+`<div style="font-size:13px">حساب تقريبي، تأكد من المخططات قبل طلب الباطون.</div>`;
+ };
+ el.querySelectorAll("[data-k]").forEach(i=>i.oninput=()=>{
+  const r=calcData[i.dataset.g][i.dataset.i];
+  if(i.dataset.k==="t"){calcData[i.dataset.g][i.dataset.i]={t:i.value,n:r.n};calc(back)}else{r[i.dataset.k]=i.value;total()}
+ });
+ document.getElementById("cwaste").oninput=e=>{calcData.waste=e.target.value;total()};
+ el.querySelectorAll("[data-rm]").forEach(b=>b.onclick=()=>{calcData[b.dataset.rm].splice(b.dataset.i,1);calc(back)});
+ on("cadd",()=>{calcData.add.push({t:"rect"});calc(back)});
+ on("csub",()=>{calcData.sub.push({t:"block"});calc(back)});
+ on("cclear",()=>{calcData={add:[{t:"rect"}],sub:[],waste:""};calc(back)});
+ on("back",back);
+}
+const calcButton=`<button class="alt" id="calc">🧮 حاسبة الباطون</button><br><br>`;
+const calcBind=back=>on("calc",async()=>{calc(()=>back().catch(fail));scrollTo(0,0)});
 async function backup(){
  const Z=[["الرقم المرجعي","اسم الزبون","الحالة","المبلغ","الدفعات","المتبقي","الجوال"]];
  const S=[["رقم الزبون","اسم الزبون","اسم العمارة","كود العمارة","تاريخ الصب","مكان الصب","نوع الفحص","عدد العينات","سعر العينة","مبلغ مقطوع","سبب الإضافة","مبلغ الإضافة","الخصم","المبلغ","سعر المجهز","تقرير 7 / الوحيد","تقرير 28","ملف PDF 7 / الوحيد","ملف PDF 28"]];
@@ -486,7 +535,7 @@ async function setStaff(name,password){
 async function staffHome(){
  const cs=(await list("customers")).sort((a,b)=>String(a.name).localeCompare(String(b.name),"ar"));
  const mine=(await list("pending")).sort((a,b)=>b.at-a.at);
- el.innerHTML=head("إدخال صبة","خروج")+`<div class="muted">${esc(staff.name)}</div><div class="card">
+ el.innerHTML=head("إدخال صبة","خروج")+`<div class="muted">${esc(staff.name)}</div>${calcButton}<div class="card">
  <label>الزبون</label><select id="sc"><option value="">— اختر الزبون —</option>${cs.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} · ${esc(c.id)}</option>`).join("")}</select>
  <label>تاريخ الصب</label><input id="d" type="date" value="${today()}">
  <label>اسم المشروع / الورشة</label><input id="s">
@@ -494,7 +543,7 @@ async function staffHome(){
  <label>عدد العينات</label><input id="n" inputmode="numeric">
  <h2>طلب الإدخال</h2>${formInputs({size:"10×10×10"})}<br><br><button id="send">📤 إرسال للمدير</button></div>
  <h2>بانتظار موافقة المدير</h2>`+(mine.length?mine.map(p=>`<div class="card"><b>${esc(p.cname)}</b><div class="muted">${esc(p.site)} · ${esc(p.date)}${p.place?" · "+esc(p.place):""} · ${esc(p.count)} عينات</div><button class="alt" data-print="${esc(p.id)}">📄 طلب الإدخال PDF</button><div></div></div>`).join(""):`<p class="muted">لا يوجد.</p>`);
- on("back",()=>signOut(auth));
+ on("back",()=>signOut(auth));calcBind(staffHome);
  const by=id=>document.getElementById(id);
  by("n").oninput=()=>{const n=num(val("n"));by("f_cubes").value=cubesOk(n*2)?n*2:"";delivRender()};
  delivBind();
@@ -761,7 +810,7 @@ async function home(){
  <label>الرقم المرجعي (أحرف إنجليزية وأرقام، مثل C001)</label><input id="ref" autocapitalize="characters">
  <label>اسم الزبون</label><input id="name">
  <label>كلمة سر الزبون (8 خانات على الأقل)</label><input id="pw" autocomplete="off"><br><br><button id="add">حفظ الزبون</button></details>
- <button id="debts">💰 ملخص الديون</button><br><br>
+ ${calcButton}<button id="debts">💰 ملخص الديون</button><br><br>
  <button id="expenses">🧾 المصاريف</button><br><br>
  <button class="alt" id="backup">💾 نسخة احتياطية (إكسل)</button><div id="file"></div>
  <details class="card"><summary>👷 حساب الموظف</summary><div class="muted">${emp?"الحساب مفعل: "+esc(emp.name):"لا يوجد حساب موظف"} · يدخل باسم المستخدم EMP</div>
@@ -791,7 +840,7 @@ async function home(){
  };
  document.getElementById("visits").addEventListener("toggle",e=>{if(e.target.open&&visits.length){try{localStorage.setItem("visitsSeen",visits[0].times[0])}catch(err){}}});
  on("back",()=>signOut(auth));
- on("debts",debts);
+ on("debts",debts);calcBind(home);
  on("review",review);
  on("esave",async()=>{
   const name=val("ename"),pw=val("epw");
@@ -903,7 +952,7 @@ async function customer(){
   <label>طريقة الدفع</label><select id="pm"><option>كاش</option><option>شيك</option><option>بدل شغل</option></select>
   <label>رقم الشيك / تفاصيل</label><input id="pn"><br><br><button id="addPay">حفظ الدفعة</button></details>`;
  }
- h+=`<button class="alt" id="statement">🧾 كشف حساب PDF</button><div id="stfile"></div>`;
+ h+=calcButton+`<button class="alt" id="statement">🧾 كشف حساب PDF</button><div id="stfile"></div>`;
  h+=`<h2>الصبات والفحوصات</h2>`+(view.type&&shown.length?`<div class="muted">مجموع هذا الفحص: ${money(sum(shown,amount))}</div>`:"")+(shown.length?shown.map(x=>`<details class="card cast" data-id="${esc(x.id)}" ${view.open===x.id?"open":""}><summary>${x.code?esc(x.code)+" · ":""}${esc(x.site)} · ${esc(x.date)}${x.place?" · "+esc(x.place):""}</summary>
  <div>${esc(x.type)}</div>
  <div class="muted">${[x.lump?"مبلغ مقطوع "+money(x.lump):"",x.extra?`${esc(x.extraLabel)||"إضافة"} ${money(x.extra)}`:"",x.discount?"خصم "+money(x.discount):""].filter(Boolean).join(" · ")}</div>
@@ -916,6 +965,7 @@ async function customer(){
   const p=pays.find(x=>x.id===b.dataset.receipt),url=URL.createObjectURL(pdfFromPages([receiptPage(c,info.name,p,sum(casts,amount)-sum(pays,x=>x.amount))]));
   b.nextElementSibling.innerHTML=`<a class="pdf" href="${url}" download="سند قبض ${esc(c)} ${esc(p.date)}.pdf">⬇️ اضغط هنا لفتح السند</a>`;
  }catch(e){fail(e)}});
+ calcBind(customer);
  on("statement",async()=>{
   const url=URL.createObjectURL(pdfFromPages(statementPages(c,info.name,view.site,C,P,amount)));
   document.getElementById("stfile").innerHTML=`<a class="pdf" href="${url}" download="كشف حساب ${esc(c)} ${today()}.pdf">⬇️ اضغط هنا لفتح الكشف</a>`;
